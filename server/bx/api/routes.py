@@ -11,7 +11,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session as Db
 
 from bx.api.deps import Scope, current_user, scoped
-from bx.auth.core import COOKIE, PERMISSIONS, audit, can, Throttled, login, logout, role_in
+from bx.auth.core import COOKIE, PERMISSIONS, audit, can, change_password, Throttled, login, logout, role_in
 from bx.db.models import (READINESS, Account, AuditEvent, CatalogItemRow, Consent, Conversation, Experiment, Front,
                           IntegrationSetting, KillSwitchRow, Membership, Message, Person, PlayRunRow, Suppression, User,
                           Workspace)
@@ -68,6 +68,21 @@ def _me(user: User, db: Db) -> dict:
             out.append({"slug": ws.slug, "name": ws.name, "is_demo": ws.is_demo, "role": role,
                         "permissions": sorted(p for p in PERMISSIONS if can(role, p))})
     return {"email": user.email, "name": user.name, "workspaces": out}
+
+
+class PasswordIn(BaseModel):
+    current: str = Field(max_length=256)
+    new: str = Field(min_length=12, max_length=256)
+
+
+@router.post("/auth/password")
+def do_password(body: PasswordIn, request: Request, user: User = Depends(current_user), db: Db = Depends(get_db)) -> dict:
+    if body.new == body.current:
+        raise HTTPException(422, "a nova senha precisa ser diferente da atual")
+    if not change_password(db, user, body.current, body.new, request.cookies.get(COOKIE)):
+        db.commit()
+        raise HTTPException(403, "senha atual incorreta")
+    return {"ok": True}
 
 
 @router.get("/me")

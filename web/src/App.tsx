@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
-import { api, type Me } from "./api";
+import { api, ApiError, type Me } from "./api";
+import { ErrorBox } from "./ui";
 import { LANGS, useI18n, type Lang } from "./i18n";
 import { Icon, type IconName } from "./icons";
 import Login from "./pages/Login";
@@ -64,6 +65,7 @@ function Shell() {
   const nav = useNavigate();
   const loc = useLocation();
   const [sheet, setSheet] = useState(false);
+  const [pw, setPw] = useState(false);
   useEffect(() => setSheet(false), [loc.pathname]);
   if (!w) return <Navigate to="/" replace />;
   const items = NAV.filter((n) => !n.perm || can(n.perm));
@@ -116,7 +118,7 @@ function Shell() {
               {LANGS.map((l) => <option key={l}>{l}</option>)}
             </select>
           </label>
-          <span className="avatar" title={me.email}>{initials}</span>
+          <button className="avatar" style={{ border: 0, cursor: "pointer" }} title={`${me.email} · ${t("change_pw")}`} aria-label={t("change_pw")} onClick={() => setPw(true)}>{initials}</button>
           <span className="who">{me.name} · {w.role}</span>
         </div>
       </header>
@@ -166,10 +168,49 @@ function Shell() {
                 {LANGS.map((l) => <option key={l}>{l}</option>)}
               </select>
             </label>
+            <button onClick={() => { setSheet(false); setPw(true); }}><Icon name="shield" /> {t("change_pw")}</button>
             <button onClick={logout}><Icon name="logout" /> {t("logout")}</button>
           </div>
         </>
       )}
+      {pw && <PasswordDrawer onClose={() => setPw(false)} />}
     </div>
+  );
+}
+
+function PasswordDrawer({ onClose }: { onClose: () => void }) {
+  const { t } = useI18n();
+  const [f, setF] = useState({ current: "", new: "", confirm: "" });
+  const [err, setErr] = useState<ApiError | null>(null);
+  const [done, setDone] = useState(false);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr(null);
+    if (f.new !== f.confirm) return setErr(new ApiError(422, t("pw_mismatch")));
+    try {
+      await api("/auth/password", { method: "POST", body: { current: f.current, new: f.new } });
+      setDone(true);
+      setF({ current: "", new: "", confirm: "" });
+    } catch (x) {
+      setErr(x as ApiError);
+    }
+  };
+  return (
+    <>
+      <div className="scrim" onClick={onClose} />
+      <form className="drawer" role="dialog" aria-label={t("change_pw")} onSubmit={submit}>
+        <div className="eyebrow">{t("e_kill")}</div>
+        <h1>{t("change_pw")}<span style={{ color: "var(--mint)" }}>.</span></h1>
+        <label>{t("current_pw")}<input type="password" autoComplete="current-password" required value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} /></label>
+        <label>{t("new_pw")}<input type="password" autoComplete="new-password" required minLength={12} value={f.new} onChange={(e) => setF({ ...f, new: e.target.value })} /></label>
+        <label>{t("confirm_pw")}<input type="password" autoComplete="new-password" required minLength={12} value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} /></label>
+        {err && (err.status === 403 || err.status === 422 ? <div className="notice bad" role="alert">{err.message}</div> : <ErrorBox e={err} />)}
+        {done && <div className="notice ok" role="status"><Icon name="check" size={18} />{t("pw_done")}</div>}
+        <div className="row">
+          <button className="btn">{t("save")} <Icon name="arrow" size={16} /></button>
+          <button type="button" className="btn ghost" onClick={onClose}>{t("cancel")}</button>
+        </div>
+      </form>
+    </>
   );
 }

@@ -58,7 +58,8 @@ def create_app() -> FastAPI:
     def available_plays() -> dict:
         return {"items": [{"name": p.name, "steps": [s.name for s in p.steps]} for p in PLAYS.values()]}
 
-    web = Path(__file__).resolve().parents[3] / "web" / "dist"
+    import os
+    web = Path(os.environ.get("BX_WEB_DIST") or Path(__file__).resolve().parents[3] / "web" / "dist")
     if web.is_dir():
         app.mount("/assets", StaticFiles(directory=web / "assets"), name="assets")
 

@@ -8,6 +8,7 @@
   bx import-catalog RAIZ_DOS_REPOS   regenera bx/catalog/seed/legacy_catalog.json a partir dos repos
   bx ingest-chatwoot ARQUIVO.json --workspace SLUG [--base-url URL --account-id N]
                                      ingere um export de conversas do Chatwoot (lista de conversas com messages)
+  bx bootstrap [--admin-email E --demo] migra + seed + admin inicial (senha de uso único no log)
   bx serve [--host H --port P]       sobe a API (e o painel, se web/dist existir)
 """
 from __future__ import annotations
@@ -29,7 +30,9 @@ def cmd_migrate(_):
     from alembic import command
     from alembic.config import Config
 
-    here = Path(__file__).resolve().parent.parent
+    here = Path(os.environ.get("BX_APP_ROOT") or Path(__file__).resolve().parent.parent)
+    if not (here / "alembic.ini").exists():
+        here = Path.cwd()
     cfg = Config(str(here / "alembic.ini"))
     cfg.set_main_option("script_location", str(here / "migrations"))
     command.upgrade(cfg, "head")
@@ -83,6 +86,33 @@ def cmd_ingest_chatwoot(a):
     print(json.dumps(rep.__dict__, ensure_ascii=False))
 
 
+def cmd_bootstrap(a):
+    """Primeira subida de um ambiente: migra, semeia e cria o admin inicial se não houver usuários.
+
+    A senha inicial é aleatória e sai UMA vez no log do container (nunca em variável de ambiente,
+    que no Flux fica pública na especificação do app). Troque-a no primeiro acesso.
+    """
+    import secrets
+
+    from sqlalchemy import func, select
+
+    from bx.db.models import User
+    from bx.seed import create_user, seed, seed_demo
+    cmd_migrate(a)
+    with _db() as db:
+        seed(db)
+        if a.demo:
+            seed_demo(db)
+        if not db.scalar(select(func.count()).select_from(User)) and a.admin_email:
+            pw = secrets.token_urlsafe(18)
+            roles = {"binary": "admin", "core": "admin", **({"demo": "admin"} if a.demo else {})}
+            create_user(db, a.admin_email, "Administrador", pw, roles, superadmin=True)
+            print(f"[bootstrap] admin inicial {a.admin_email.lower()} — senha de uso único: {pw}", flush=True)
+            print("[bootstrap] troque a senha no primeiro acesso; esta linha não se repete.", flush=True)
+        db.commit()
+    print("[bootstrap] ok", flush=True)
+
+
 def cmd_serve(a):
     import uvicorn
     uvicorn.run("bx.api.app:app", host=a.host, port=a.port, proxy_headers=True)
@@ -109,6 +139,10 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("--base-url")
     c.add_argument("--account-id", type=int)
     c.set_defaults(fn=cmd_ingest_chatwoot)
+    b = sub.add_parser("bootstrap")
+    b.add_argument("--admin-email", default=os.environ.get("BX_ADMIN_EMAIL"))
+    b.add_argument("--demo", action="store_true", default=os.environ.get("BX_SEED_DEMO") == "true")
+    b.set_defaults(fn=cmd_bootstrap)
     s = sub.add_parser("serve")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8000)

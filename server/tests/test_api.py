@@ -220,3 +220,17 @@ def test_polimata_off_then_dry_run_then_on(app_client):
         c = login(app_client, "diretor@binaryxz.com")
     finally:
         ai._client_factory = None
+
+
+def test_password_change_revokes_other_sessions(app_client):
+    from fastapi.testclient import TestClient
+    other = TestClient(app_client.app)
+    login(other, "core@corebr.io")
+    c = login(app_client, "core@corebr.io")
+    assert c.post("/api/auth/password", json={"current": "errada-errada-9", "new": "nova-senha-forte-1"}, headers=H).status_code == 403
+    assert c.post("/api/auth/password", json={"current": PW, "new": "curta"}, headers=H).status_code == 422
+    assert c.post("/api/auth/password", json={"current": PW, "new": "nova-senha-forte-1"}, headers=H).status_code == 200
+    assert c.get("/api/me").status_code == 200          # sessão atual segue
+    assert other.get("/api/me").status_code == 401      # outras sessões caem
+    c.cookies.clear()
+    assert c.post("/api/auth/login", json={"email": "core@corebr.io", "password": "nova-senha-forte-1"}).status_code == 200

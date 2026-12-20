@@ -106,6 +106,21 @@ def logout(db: Db, token: str | None) -> None:
             s.revoked_at = datetime.now(timezone.utc)
 
 
+def change_password(db: Db, user: User, current: str, new: str, keep_token: str | None) -> bool:
+    """Troca a senha e revoga todas as outras sessões do usuário (a atual continua válida)."""
+    if not verify_password(user.password_hash, current):
+        audit(db, user.email, "auth.password_change_failed")
+        return False
+    user.password_hash = hash_password(new)
+    keep = token_hash(keep_token) if keep_token else None
+    now = datetime.now(timezone.utc)
+    for s in db.scalars(select(Session).where(Session.user_id == user.id, Session.revoked_at.is_(None))):
+        if s.token_hash != keep:
+            s.revoked_at = now
+    audit(db, user.email, "auth.password_changed")
+    return True
+
+
 def role_in(user: User, ws: Workspace, db: Db) -> str | None:
     if user.is_superadmin:
         return "admin"
