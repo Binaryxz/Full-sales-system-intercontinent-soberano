@@ -1,0 +1,116 @@
+"""Autenticação local (fatia 1) e RBAC por workspace.
+
+* Senha com Argon2id; sessão opaca (32 bytes aleatórios) em cookie HttpOnly + SameSite=Strict;
+  no banco fica só o sha256 do token. Nada de token em URL.
+* Mutação exige o cabeçalho `X-BX-CSRF: 1` (formulário de outro site não consegue enviá-lo).
+* Autorização sempre no servidor, por workspace: a rota recebe o slug e a filiação é conferida.
+* OIDC entra no lugar do login por senha sem mudar sessão nem RBAC (ADR 0004).
+"""
+from __future__ import annotations
+
+import hashlib
+import secrets
+from datetime import datetime, timedelta, timezone
+
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session as Db
+
+from bx.db.models import AuditEvent, Membership, Session, User, Workspace
+
+_ph = PasswordHasher()
+COOKIE = "bx_session"
+CSRF_HEADER = "x-bx-csrf"
+
+PERMISSIONS: dict[str, frozenset[str]] = {
+    "read": frozenset({"admin", "director", "approver", "operator", "analyst", "data_steward", "viewer"}),
+    "fronts.write": frozenset({"admin", "director"}),
+    "killswitch.write": frozenset({"admin", "director", "operator"}),
+    "catalog.approve": frozenset({"admin", "director", "approver"}),
+    "plays.run": frozenset({"admin", "director", "operator"}),
+    "audit.read": frozenset({"admin", "director"}),
+    "ai.read": frozenset({"admin", "director", "data_steward", "analyst"}),
+    "ai.act": frozenset({"admin", "director"}),
+    "ai.train": frozenset({"admin", "director", "data_steward"}),
+}
+
+
+def hash_password(pw: str) -> str:
+    if len(pw) < 12:
+        raise ValueError("senha precisa de pelo menos 12 caracteres")
+    return _ph.hash(pw)
+
+
+def verify_password(hashed: str | None, pw: str) -> bool:
+    if not hashed:
+        _ph.hash("timing-equalizer")
+        return False
+    try:
+        return _ph.verify(hashed, pw)
+    except (VerificationError, InvalidHashError):
+        return False
+
+
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def audit(db: Db, actor: str, action: str, *, workspace_id=None, target: str | None = None,
+          detail: dict | None = None, ip: str | None = None) -> None:
+    db.add(AuditEvent(actor=actor, action=action, workspace_id=workspace_id, target=target, detail=detail or {}, ip=ip))
+
+
+def recent_failures(db: Db, email: str, minutes: int = 15) -> int:
+    since = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+    return db.scalar(select(func.count()).select_from(AuditEvent).where(
+        AuditEvent.action == "auth.login_failed", AuditEvent.actor == email.lower(), AuditEvent.at > since)) or 0
+
+
+class Throttled(Exception):
+    """Excesso de tentativas falhas na janela: o cliente deve esperar (HTTP 429)."""
+
+
+def login(db: Db, email: str, password: str, hours: int, ip: str | None, max_attempts: int) -> tuple[User, str] | None:
+    email = email.strip().lower()
+    if recent_failures(db, email) >= max_attempts:
+        audit(db, email, "auth.login_throttled", ip=ip)
+        raise Throttled()
+    user = db.scalar(select(User).where(User.email == email))
+    if user is None or not user.is_active or not verify_password(user.password_hash, password):
+        audit(db, email, "auth.login_failed", ip=ip)
+        return None
+    token = secrets.token_urlsafe(32)
+    db.add(Session(token_hash=token_hash(token), user_id=user.id, ip=ip,
+                   expires_at=datetime.now(timezone.utc) + timedelta(hours=hours)))
+    audit(db, email, "auth.login", ip=ip)
+    return user, token
+
+
+def user_for_token(db: Db, token: str | None) -> User | None:
+    if not token:
+        return None
+    now = datetime.now(timezone.utc)
+    s = db.scalar(select(Session).where(Session.token_hash == token_hash(token), Session.revoked_at.is_(None),
+                                        Session.expires_at > now))
+    if s is None:
+        return None
+    u = db.get(User, s.user_id)
+    return u if u and u.is_active else None
+
+
+def logout(db: Db, token: str | None) -> None:
+    if token:
+        s = db.scalar(select(Session).where(Session.token_hash == token_hash(token)))
+        if s and s.revoked_at is None:
+            s.revoked_at = datetime.now(timezone.utc)
+
+
+def role_in(user: User, ws: Workspace, db: Db) -> str | None:
+    if user.is_superadmin:
+        return "admin"
+    return db.scalar(select(Membership.role).where(Membership.user_id == user.id, Membership.workspace_id == ws.id))
+
+
+def can(role: str | None, perm: str) -> bool:
+    return role is not None and role in PERMISSIONS.get(perm, frozenset())

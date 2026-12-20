@@ -1,0 +1,75 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from bx.api.ai import router as ai_router
+from bx.api.deps import Scope, scoped
+from bx.api.routes import router
+from bx.auth.core import audit
+from bx.plays.engine import PlayBusy, run_play
+from bx.plays.registry import PLAYS, SqlPlayStore
+from bx.settings import get_settings
+
+MAX_BODY = 1_000_000
+
+
+def create_app() -> FastAPI:
+    s = get_settings()
+    app = FastAPI(title="Binary XZ — plataforma unificada", version="0.1.0",
+                  docs_url="/api/docs" if s.env != "prod" else None, openapi_url="/api/openapi.json")
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        if int(request.headers.get("content-length") or 0) > MAX_BODY:
+            return JSONResponse({"detail": "corpo grande demais"}, status_code=413)
+        resp = await call_next(request)
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        resp.headers.setdefault("Content-Security-Policy",
+                                "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                                "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        if request.url.path.startswith("/api/"):
+            resp.headers.setdefault("Cache-Control", "no-store")
+        return resp
+
+    app.include_router(router)
+    app.include_router(ai_router)
+
+    @app.post("/api/w/{ws_slug}/plays/{name}/run")
+    def run(name: str, sc: Scope = Depends(scoped("plays.run"))) -> dict:
+        defn = PLAYS.get(name)
+        if defn is None:
+            raise HTTPException(404, "play não encontrado")
+        try:
+            r = run_play(defn, {"db": sc.db, "ws": sc.ws}, SqlPlayStore(sc.db, sc.ws), sc.ws.slug, "painel")
+        except PlayBusy as e:
+            raise HTTPException(409, str(e)) from e
+        audit(sc.db, sc.user.email, "play.run", workspace_id=sc.ws.id, target=name, detail={"run": r.id, "status": r.status})
+        return {"id": r.id, "status": r.status, "delta": r.delta(),
+                "steps": [{"position": x.position, "step": x.step, "status": x.status, "result": x.result,
+                           "log": x.log, "ms": x.ms} for x in r.steps]}
+
+    @app.get("/api/plays")
+    def available_plays() -> dict:
+        return {"items": [{"name": p.name, "steps": [s.name for s in p.steps]} for p in PLAYS.values()]}
+
+    web = Path(__file__).resolve().parents[3] / "web" / "dist"
+    if web.is_dir():
+        app.mount("/assets", StaticFiles(directory=web / "assets"), name="assets")
+
+        @app.get("/{path:path}", include_in_schema=False)
+        def spa(path: str):
+            if path.startswith("api/"):
+                raise HTTPException(404)
+            f = web / path
+            return FileResponse(f if path and f.is_file() and web in f.resolve().parents else web / "index.html")
+
+    return app
+
+
+app = create_app()

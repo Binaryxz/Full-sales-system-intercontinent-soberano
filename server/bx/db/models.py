@@ -1,0 +1,380 @@
+"""Modelo canônico (fatia 1). Datas em UTC; tudo que é de negócio pertence a um workspace.
+
+Isolamento Binary × Core: toda tabela de negócio tem `workspace_id` NOT NULL e as consultas da
+API passam por `bx.api.deps.scoped` que exige o workspace da rota e a filiação do usuário.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy import (JSON, BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text,
+                        UniqueConstraint, func)
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+JSONType = JSON().with_variant(JSONB(), "postgresql")
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def new_id() -> uuid.UUID:
+    return uuid.uuid4()
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def _id() -> Mapped[uuid.UUID]:
+    return mapped_column(UUID(as_uuid=True), primary_key=True, default=new_id)
+
+
+def _ws() -> Mapped[uuid.UUID]:
+    return mapped_column(UUID(as_uuid=True), ForeignKey("workspace.id", ondelete="RESTRICT"), nullable=False, index=True)
+
+
+def _created() -> Mapped[datetime]:
+    return mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+
+
+# ---- identidade e acesso ------------------------------------------------------------------------
+class Workspace(Base):
+    __tablename__ = "workspace"
+    id: Mapped[uuid.UUID] = _id()
+    slug: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    is_demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = _created()
+
+
+class User(Base):
+    __tablename__ = "app_user"
+    id: Mapped[uuid.UUID] = _id()
+    email: Mapped[str] = mapped_column(String(254), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    password_hash: Mapped[str | None] = mapped_column(String(255))
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    is_superadmin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = _created()
+    memberships: Mapped[list["Membership"]] = relationship(back_populates="user", lazy="selectin")
+
+
+ROLES = ("admin", "director", "approver", "operator", "analyst", "data_steward", "viewer")
+
+
+class Membership(Base):
+    __tablename__ = "membership"
+    __table_args__ = (UniqueConstraint("user_id", "workspace_id"),
+                      CheckConstraint(f"role IN ({', '.join(repr(r) for r in ROLES)})", name="membership_role"))
+    id: Mapped[uuid.UUID] = _id()
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    role: Mapped[str] = mapped_column(String(20), nullable=False)
+    user: Mapped[User] = relationship(back_populates="memberships")
+    workspace: Mapped[Workspace] = relationship(lazy="joined")
+
+
+class Session(Base):
+    __tablename__ = "user_session"
+    id: Mapped[uuid.UUID] = _id()
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False)
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ip: Mapped[str | None] = mapped_column(String(64))
+
+
+# ---- portfólio: produto × mercado = frente --------------------------------------------------------
+class Product(Base):
+    __tablename__ = "product"
+    __table_args__ = (UniqueConstraint("workspace_id", "code"),)
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    code: Mapped[str] = mapped_column(String(40), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+
+
+class Market(Base):
+    __tablename__ = "market"
+    __table_args__ = (UniqueConstraint("workspace_id", "code"),)
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    code: Mapped[str] = mapped_column(String(8), nullable=False)     # br, gb, de, ie
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False)
+    languages: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+
+
+FRONT_STATES = ("radar", "principal", "exploratoria", "pausada", "bloqueada")
+READINESS = ("icp", "oferta", "fonte_contas", "base_legal_canal", "conteudo_prova", "responsavel_humano",
+             "capacidade", "politica_aprovada", "metrica_negocio")
+
+
+class Front(Base):
+    __tablename__ = "front"
+    __table_args__ = (UniqueConstraint("workspace_id", "product_id", "market_id"),
+                      CheckConstraint(f"state IN ({', '.join(repr(s) for s in FRONT_STATES)})", name="front_state"))
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("product.id"), nullable=False)
+    market_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("market.id"), nullable=False)
+    state: Mapped[str] = mapped_column(String(20), nullable=False, default="radar")
+    readiness: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)   # critério -> bool
+    authorized_daily_volume: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    owner: Mapped[str | None] = mapped_column(String(120))
+    next_decision: Mapped[str | None] = mapped_column(Text)
+    note: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+    product: Mapped[Product] = relationship(lazy="joined")
+    market: Mapped[Market] = relationship(lazy="joined")
+
+
+# ---- contas, pessoas e identidades ----------------------------------------------------------------
+class Account(Base):
+    __tablename__ = "account"
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    domain: Mapped[str | None] = mapped_column(String(255))
+    country: Mapped[str | None] = mapped_column(String(8))
+    source: Mapped[str | None] = mapped_column(String(60))
+    score: Mapped[float | None] = mapped_column()
+    score_reasons: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+    owner: Mapped[str | None] = mapped_column(String(120))
+    created_at: Mapped[datetime] = _created()
+    people: Mapped[list["Person"]] = relationship(back_populates="account")
+
+
+class Person(Base):
+    __tablename__ = "person"
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    account_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("account.id"), index=True)
+    name: Mapped[str | None] = mapped_column(String(255))
+    phone_e164: Mapped[str | None] = mapped_column(String(20))
+    email: Mapped[str | None] = mapped_column(String(254))
+    persona: Mapped[str | None] = mapped_column(String(60))
+    created_at: Mapped[datetime] = _created()
+    account: Mapped[Account | None] = relationship(back_populates="people")
+    __table_args__ = (Index("ix_person_ws_phone", "workspace_id", "phone_e164"),
+                      Index("ix_person_ws_email", "workspace_id", "email"))
+
+
+class IdentityMapping(Base):
+    """ID externo (Chatwoot contact 123, Wati wa_id, Twenty person uuid) -> entidade interna."""
+    __tablename__ = "identity_mapping"
+    __table_args__ = (UniqueConstraint("workspace_id", "system", "entity", "external_id"),)
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    system: Mapped[str] = mapped_column(String(30), nullable=False)      # chatwoot, wati, twenty, instagram
+    entity: Mapped[str] = mapped_column(String(30), nullable=False)      # person, account, conversation
+    external_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    internal_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    created_at: Mapped[datetime] = _created()
+
+
+class Conversation(Base):
+    __tablename__ = "conversation"
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    person_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("person.id"), index=True)
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)
+    system: Mapped[str] = mapped_column(String(30), nullable=False)
+    status: Mapped[str | None] = mapped_column(String(30))
+    labels: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+    human_takeover_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_inbound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_outbound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deep_link: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = _created()
+
+
+class Message(Base):
+    __tablename__ = "message"
+    __table_args__ = (UniqueConstraint("workspace_id", "system", "external_id"),)
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    conversation_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("conversation.id", ondelete="CASCADE"),
+                                                       nullable=False, index=True)
+    system: Mapped[str] = mapped_column(String(30), nullable=False)
+    external_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    direction: Mapped[str] = mapped_column(String(10), nullable=False)          # in, out
+    author_kind: Mapped[str] = mapped_column(String(10), nullable=False)        # contact, human, bot, system
+    body: Mapped[str | None] = mapped_column(Text)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str | None] = mapped_column(String(30))
+
+
+# ---- consentimento e supressão ----------------------------------------------------------------------
+class Consent(Base):
+    __tablename__ = "consent"
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    person_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("person.id"), index=True)
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)
+    purpose: Mapped[str] = mapped_column(String(40), nullable=False)
+    jurisdiction: Mapped[str] = mapped_column(String(8), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)       # granted, revoked, expired
+    text_version: Mapped[str | None] = mapped_column(String(60))
+    source: Mapped[str] = mapped_column(String(60), nullable=False)
+    evidence: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Suppression(Base):
+    """Opt-out / não-ligar. Chave guardada como hash (sha256 da chave normalizada) + sufixo para leitura."""
+    __tablename__ = "suppression"
+    __table_args__ = (UniqueConstraint("workspace_id", "channel", "key_hash"),)
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)      # "*" = todos os canais
+    key_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    key_hint: Mapped[str] = mapped_column(String(12), nullable=False)
+    reason: Mapped[str] = mapped_column(String(60), nullable=False)
+    source: Mapped[str] = mapped_column(String(60), nullable=False)
+    created_at: Mapped[datetime] = _created()
+
+
+# ---- controle de execução ----------------------------------------------------------------------------
+class IntegrationSetting(Base):
+    __tablename__ = "integration_setting"
+    __table_args__ = (UniqueConstraint("workspace_id", "integration"),
+                      CheckConstraint("mode IN ('off','dry_run','allowlist','shadow','canary','on')", name="integration_mode"))
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    integration: Mapped[str] = mapped_column(String(40), nullable=False)
+    mode: Mapped[str] = mapped_column(String(12), nullable=False, default="off")
+    secret_ref: Mapped[str | None] = mapped_column(String(120))     # nome do secret, nunca o valor
+    config: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
+
+
+class KillSwitchRow(Base):
+    __tablename__ = "kill_switch"
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    scope: Mapped[str] = mapped_column(String(20), nullable=False)
+    value: Mapped[str] = mapped_column(String(80), nullable=False)
+    kinds: Mapped[list] = mapped_column(JSONType, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(254), nullable=False)
+    created_at: Mapped[datetime] = _created()
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    released_by: Mapped[str | None] = mapped_column(String(254))
+
+
+# ---- experimentos -------------------------------------------------------------------------------------
+class Experiment(Base):
+    __tablename__ = "experiment"
+    __table_args__ = (UniqueConstraint("workspace_id", "key"),)
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    front_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("front.id"))
+    key: Mapped[str] = mapped_column(String(80), nullable=False)
+    hypothesis: Mapped[str] = mapped_column(Text, nullable=False)
+    variable: Mapped[str] = mapped_column(Text, nullable=False)
+    unit: Mapped[str] = mapped_column(String(20), nullable=False, default="person")
+    primary_metric: Mapped[str] = mapped_column(String(60), nullable=False)
+    n_target: Mapped[int] = mapped_column(Integer, nullable=False)
+    decision_rule: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")   # draft, running, paused, closed
+    result: Mapped[str | None] = mapped_column(Text)
+    seed: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    algorithm: Mapped[str] = mapped_column(String(60), nullable=False)
+    registered_at: Mapped[datetime] = _created()
+    arms: Mapped[list["ExperimentArm"]] = relationship(lazy="selectin", order_by="ExperimentArm.position")
+
+
+class ExperimentArm(Base):
+    __tablename__ = "experiment_arm"
+    __table_args__ = (UniqueConstraint("experiment_id", "arm_key"),)
+    id: Mapped[uuid.UUID] = _id()
+    experiment_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("experiment.id", ondelete="CASCADE"), nullable=False)
+    arm_key: Mapped[str] = mapped_column(String(80), nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    is_control: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    status: Mapped[str] = mapped_column(String(10), nullable=False, default="active")
+    weight: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    template_key: Mapped[str | None] = mapped_column(String(120))
+    status_reason: Mapped[str | None] = mapped_column(Text)
+
+
+class AssignmentRow(Base):
+    __tablename__ = "assignment"
+    __table_args__ = (UniqueConstraint("experiment_id", "unit_id"),)
+    id: Mapped[uuid.UUID] = _id()
+    experiment_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("experiment.id", ondelete="CASCADE"), nullable=False)
+    unit_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    arm_key: Mapped[str] = mapped_column(String(80), nullable=False)
+    method: Mapped[str] = mapped_column(String(30), nullable=False)
+    algorithm: Mapped[str] = mapped_column(String(60), nullable=False)
+    assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+# ---- plays --------------------------------------------------------------------------------------------
+class PlayRunRow(Base):
+    __tablename__ = "play_run"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    play: Mapped[str] = mapped_column(String(60), nullable=False)
+    trigger: Mapped[str] = mapped_column(String(10), nullable=False)
+    status: Mapped[str] = mapped_column(String(10), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    before: Mapped[dict | None] = mapped_column(JSONType)
+    after: Mapped[dict | None] = mapped_column(JSONType)
+    steps: Mapped[list["PlayStepRow"]] = relationship(lazy="selectin", order_by="PlayStepRow.position")
+
+
+class PlayStepRow(Base):
+    __tablename__ = "play_step"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    run_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("play_run.id", ondelete="CASCADE"), nullable=False, index=True)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    step: Mapped[str] = mapped_column(String(120), nullable=False)
+    status: Mapped[str] = mapped_column(String(10), nullable=False)
+    result: Mapped[str] = mapped_column(Text, nullable=False)
+    log: Mapped[str | None] = mapped_column(Text)
+    ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    effect: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+# ---- catálogo de modelos (templates, prompts, conhecimento) ----------------------------------------------
+class CatalogItemRow(Base):
+    __tablename__ = "catalog_item"
+    __table_args__ = (UniqueConstraint("workspace_id", "kind", "key", "version"),)
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    key: Mapped[str] = mapped_column(String(160), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending_approval")
+    product: Mapped[str | None] = mapped_column(String(40))
+    market: Mapped[str | None] = mapped_column(String(8))
+    channel: Mapped[str | None] = mapped_column(String(20))
+    language: Mapped[str | None] = mapped_column(String(10))
+    content: Mapped[dict | list | str] = mapped_column(JSONType, nullable=False)
+    source: Mapped[dict] = mapped_column(JSONType, nullable=False)
+    claims: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+    approved_by: Mapped[str | None] = mapped_column(String(254))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()
+
+
+# ---- auditoria (append-only: o papel da aplicação não tem UPDATE/DELETE nesta tabela) ----------------
+class AuditEvent(Base):
+    __tablename__ = "audit_event"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = _created()
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("workspace.id"), index=True)
+    actor: Mapped[str] = mapped_column(String(254), nullable=False)
+    action: Mapped[str] = mapped_column(String(80), nullable=False)
+    target: Mapped[str | None] = mapped_column(String(200))
+    detail: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
+    ip: Mapped[str | None] = mapped_column(String(64))
