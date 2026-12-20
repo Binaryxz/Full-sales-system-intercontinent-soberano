@@ -42,3 +42,14 @@ def test_core_cadence_d0_d3_d10_and_stops_on_reply():
     assert due_step(s2, date(2026, 12, 11), CORE_CADENCE)[1].closes
     assert due_step(CadenceState(0, date(2026, 12, 1), replied=True), date(2026, 12, 30), CORE_CADENCE) is None
     assert due_step(CadenceState(0, date(2026, 12, 1), human_owner=True), date(2026, 12, 30), CORE_CADENCE) is None
+
+
+def test_database_url_fallback(monkeypatch):
+    from bx.settings import get_settings
+    monkeypatch.delenv("BX_DATABASE_URL", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgres://u:p@h:5432/d")
+    get_settings.cache_clear()
+    try:
+        assert get_settings().database_url == "postgresql+psycopg://u:p@h:5432/d"
+    finally:
+        get_settings.cache_clear()

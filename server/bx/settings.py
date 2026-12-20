@@ -25,6 +25,19 @@ class Settings(BaseSettings):
     polimata_token: SecretStr | None = None
 
 
+def _normalize_db_url(url: str) -> str:
+    # Plataformas (Orbit, Heroku etc.) entregam postgres:// ou postgresql:// — o driver aqui é o psycopg 3.
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    import os
+    s = Settings()
+    if "BX_DATABASE_URL" not in os.environ and os.environ.get("DATABASE_URL"):
+        s.database_url = os.environ["DATABASE_URL"]
+    s.database_url = _normalize_db_url(s.database_url)
+    return s
