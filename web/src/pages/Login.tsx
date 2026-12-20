@@ -1,0 +1,44 @@
+import { useState, type FormEvent } from "react";
+import { api, ApiError } from "../api";
+import { useI18n } from "../i18n";
+
+export default function Login({ onDone }: { onDone: () => void }) {
+  const { t } = useI18n();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setErr(null);
+    try {
+      await api("/auth/login", { method: "POST", body: { email, password } });
+      setPassword("");
+      onDone();
+    } catch (x) {
+      const s = x instanceof ApiError ? x.status : 0;
+      setErr(s === 401 ? t("bad_login") : s === 429 ? t("throttled") : s === 0 ? t("network") : t("error"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="login">
+      <form className="card" onSubmit={submit}>
+        <h1>Binary XZ</h1>
+        <div className="muted">{t("app")}</div>
+        <label>
+          {t("email")}
+          <input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
+        </label>
+        <label>
+          {t("password")}
+          <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+        </label>
+        {err && <div className="notice bad" role="alert">{err}</div>}
+        <button className="btn" disabled={busy}>{t("login")}</button>
+      </form>
+    </div>
+  );
+}
