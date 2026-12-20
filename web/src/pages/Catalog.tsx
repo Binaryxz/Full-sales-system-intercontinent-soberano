@@ -16,9 +16,11 @@ export default function Catalog() {
   const kinds = ["template", "experiment", "knowledge", "playbook", "learning", "prompt", "play"];
   return (
     <Page
+      k="catalog"
+      art="rings"
       title={t("catalog")}
       actions={
-        <select aria-label="tipo" value={kind} onChange={(e) => setKind(e.target.value)}>
+        <select aria-label="tipo" style={{ width: 220 }} value={kind} onChange={(e) => setKind(e.target.value)}>
           <option value="">{t("all")}</option>
           {kinds.map((k) => <option key={k}>{k}</option>)}
         </select>
@@ -34,7 +36,7 @@ export default function Catalog() {
                   <tr key={i.id}>
                     <td><Badge v={i.kind} kind="radar" /></td>
                     <td>
-                      <button className="btn ghost" style={{ border: 0, padding: 0, textAlign: "left" }} onClick={() => setOpen(i.id)}>{i.title}</button>
+                      <button className="link" onClick={() => setOpen(i.id)}>{i.title}</button>
                       {i.claims.length > 0 && <div className="small" style={{ color: "var(--warn)" }}>⚠ {i.claims.length} alegação(ões)</div>}
                     </td>
                     <td className="small">{[i.product, i.market, i.channel, i.language].filter(Boolean).join(" · ") || "—"}</td>
@@ -68,6 +70,8 @@ function ItemDrawer({ id, onClose, onDone }: { id: string; onClose: () => void; 
     }
   };
   return (
+    <>
+    <div className="scrim" onClick={onClose} />
     <aside className="drawer" role="dialog" aria-label="item">
       <Async q={q}>
         {(d) => (
@@ -81,6 +85,7 @@ function ItemDrawer({ id, onClose, onDone }: { id: string; onClose: () => void; 
                 <ul>{d.claims.map((c, i) => <li key={i}>{c}</li>)}</ul>
               </div>
             )}
+            <div className="term-h">Conteúdo</div>
             <pre>{typeof d.content === "string" ? d.content : JSON.stringify(d.content, null, 2)}</pre>
             {can("catalog.approve") && (
               <>
@@ -100,5 +105,6 @@ function ItemDrawer({ id, onClose, onDone }: { id: string; onClose: () => void; 
       </Async>
       <button className="btn ghost" onClick={onClose}>{t("cancel")}</button>
     </aside>
+    </>
   );
 }

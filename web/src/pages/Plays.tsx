@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, ApiError } from "../api";
 import { useWs } from "../App";
 import { fmtDate, useI18n } from "../i18n";
+import { Icon } from "../icons";
 import { Async, Badge, ErrorBox, Page, useApi } from "../ui";
 
 type Step = { position: number; step: string; status: string; result: string | null; ms: number | null; effect?: string };
@@ -27,16 +28,16 @@ export default function Plays() {
     }
   };
   return (
-    <Page title={t("plays")}>
+    <Page k="plays" title={t("plays")} art="wave">
       <Async q={avail} isEmpty={(d) => !d.items.length}>
         {(d) => (
           <div className="grid">
             {d.items.map((p) => (
               <div className="card" key={p.name}>
                 <h2>{p.name}</h2>
-                <ol className="small muted">{p.steps.map((s) => <li key={s}>{s}</li>)}</ol>
+                <ol className="small muted" style={{ paddingLeft: 18, lineHeight: 1.9 }}>{p.steps.map((s) => <li key={s}>{s}</li>)}</ol>
                 {can("plays.run") && (
-                  <button className="btn" disabled={!!busy} onClick={() => run(p.name)}>{busy === p.name ? t("running") : t("run_now")}</button>
+                  <button className="btn" disabled={!!busy} onClick={() => run(p.name)}>{busy === p.name ? t("running") : t("run_now")} <Icon name="play" size={15} /></button>
                 )}
               </div>
             ))}
@@ -44,7 +45,7 @@ export default function Plays() {
         )}
       </Async>
       {err && <ErrorBox e={err} />}
-      <h2>{t("history")}</h2>
+      <h2 style={{ marginTop: 8 }}>{t("history")}</h2>
       <Async q={hist} isEmpty={(d) => !d.items.length}>
         {(d) => (
           <div className="page">

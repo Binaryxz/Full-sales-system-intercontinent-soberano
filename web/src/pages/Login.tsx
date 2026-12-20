@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { api, ApiError } from "../api";
 import { useI18n } from "../i18n";
+import { Icon } from "../icons";
 
 export default function Login({ onDone }: { onDone: () => void }) {
   const { t } = useI18n();
@@ -26,8 +27,9 @@ export default function Login({ onDone }: { onDone: () => void }) {
   return (
     <div className="login">
       <form className="card" onSubmit={submit}>
-        <h1>Binary XZ</h1>
-        <div className="muted">{t("app")}</div>
+        <img className="art" src="/hero-heart.png" alt="" />
+        <div className="eyebrow" style={{ marginBottom: 0 }}>Binary XZ / {t("app")}</div>
+        <h1>{t("login")}<span className="dot">.</span></h1>
         <label>
           {t("email")}
           <input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
@@ -37,7 +39,7 @@ export default function Login({ onDone }: { onDone: () => void }) {
           <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         </label>
         {err && <div className="notice bad" role="alert">{err}</div>}
-        <button className="btn" disabled={busy}>{t("login")}</button>
+        <div><button className="btn" disabled={busy}>{t("login")} <Icon name="arrow" size={16} /></button></div>
       </form>
     </div>
   );

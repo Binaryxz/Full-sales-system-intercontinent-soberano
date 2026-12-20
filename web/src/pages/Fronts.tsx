@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, ApiError } from "../api";
 import { useWs } from "../App";
 import { useI18n } from "../i18n";
+import { Icon } from "../icons";
 import { Async, Badge, ErrorBox, Page, useApi } from "../ui";
 
 type Front = {
@@ -18,14 +19,14 @@ export default function Fronts() {
   const q = useApi<R>(`/w/${slug}/fronts`);
   const [open, setOpen] = useState<Front | null>(null);
   return (
-    <Page title={t("fronts")}>
+    <Page k="fronts" title={t("fronts")} art="rings">
       <Async q={q} isEmpty={(d) => !d.fronts.length}>
         {(d) => {
           const products = [...new Map(d.fronts.map((f) => [f.product.code, f.product])).values()];
           const markets = [...new Map(d.fronts.map((f) => [f.market.code, f.market])).values()];
           return (
             <div className="tablewrap">
-              <table>
+              <table className="matrix">
                 <thead>
                   <tr>
                     <th />
@@ -35,18 +36,17 @@ export default function Fronts() {
                 <tbody>
                   {products.map((p) => (
                     <tr key={p.code}>
-                      <th>{p.name}</th>
+                      <th scope="row">{p.name}</th>
                       {markets.map((m) => {
                         const f = d.fronts.find((x) => x.product.code === p.code && x.market.code === m.code);
                         return (
                           <td key={m.code}>
                             {f && (
-                              <button className="card front" style={{ width: "100%" }} onClick={() => setOpen(f)}>
+                              <button className="card front" onClick={() => setOpen(f)}>
                                 <Badge v={f.state} />
                                 <div className="bar"><i style={{ width: `${(f.readiness_done / f.readiness_total) * 100}%` }} /></div>
-                                <div className="small muted">
-                                  {t("readiness")} {f.readiness_done}/{f.readiness_total} · {t("volume")}: {f.authorized_daily_volume}
-                                </div>
+                                <div className="small muted">{t("readiness")} {f.readiness_done}/{f.readiness_total}</div>
+                                <div className="small" style={{ marginTop: 2 }}>{t("volume")}: <span className="mono">{f.authorized_daily_volume}</span></div>
                               </button>
                             )}
                           </td>
@@ -87,9 +87,11 @@ function Editor({ f, criteria, onClose, onSaved }: { f: Front; criteria: string[
     }
   };
   return (
+    <>
+    <div className="scrim" onClick={onClose} />
     <aside className="drawer" role="dialog" aria-label={`${f.product.name} × ${f.market.name}`}>
       <h1>{f.product.name} × {f.market.name}</h1>
-      {f.note && <div className="notice">{f.note}</div>}
+      {f.note && <div className="notice"><Icon name="shield" size={18} />{f.note}</div>}
       <label>
         {t("state")}
         <select disabled={ro} value={s.state} onChange={(e) => setS({ ...s, state: e.target.value })}>
@@ -120,9 +122,10 @@ function Editor({ f, criteria, onClose, onSaved }: { f: Front; criteria: string[
       </label>
       {err && <ErrorBox e={err} />}
       <div className="row">
-        {!ro && <button className="btn" onClick={save}>{t("save")}</button>}
+        {!ro && <button className="btn" onClick={save}>{t("save")} <Icon name="arrow" size={16} /></button>}
         <button className="btn ghost" onClick={onClose}>{t("cancel")}</button>
       </div>
     </aside>
+    </>
   );
 }

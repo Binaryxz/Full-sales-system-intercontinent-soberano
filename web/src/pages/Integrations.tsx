@@ -25,7 +25,7 @@ export default function Integrations() {
   };
   const write = can("fronts.write") && !w?.is_demo;
   return (
-    <Page title={t("integrations")}>
+    <Page k="integrations" title={t("integrations")} art="wave">
       <Async q={q} isEmpty={(d) => !d.items.length}>
         {(d) => (
           <div className="tablewrap">
@@ -34,7 +34,7 @@ export default function Integrations() {
               <tbody>
                 {d.items.map((i) => (
                   <tr key={i.integration}>
-                    <td>{i.integration}</td>
+                    <td className="mono">{i.integration}</td>
                     <td>
                       {edit?.name === i.integration ? (
                         <div className="row">
@@ -42,14 +42,14 @@ export default function Integrations() {
                             {d.modes.map((m) => <option key={m}>{m}</option>)}
                           </select>
                           <input aria-label={t("reason")} placeholder={t("reason")} value={edit.reason} onChange={(e) => setEdit({ ...edit, reason: e.target.value })} />
-                          <button className="btn" disabled={edit.reason.trim().length < 3} onClick={save}>{t("save")}</button>
-                          <button className="btn ghost" onClick={() => setEdit(null)}>{t("cancel")}</button>
+                          <button className="btn sm" disabled={edit.reason.trim().length < 3} onClick={save}>{t("save")}</button>
+                          <button className="btn ghost sm" onClick={() => setEdit(null)}>{t("cancel")}</button>
                         </div>
                       ) : <Badge v={i.mode} />}
                     </td>
                     <td className="small muted">{i.has_secret ? "configurado (cofre)" : "—"}</td>
                     <td>{write && edit?.name !== i.integration && (
-                      <button className="btn ghost" onClick={() => setEdit({ name: i.integration, mode: i.mode, reason: "" })}>{t("mode")}…</button>
+                      <button className="btn ghost sm" onClick={() => setEdit({ name: i.integration, mode: i.mode, reason: "" })}>{t("mode")}…</button>
                     )}</td>
                   </tr>
                 ))}

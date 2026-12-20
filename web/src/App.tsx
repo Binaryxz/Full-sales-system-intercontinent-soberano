@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useState } from "react";
-import { Navigate, NavLink, Route, Routes, useNavigate, useParams } from "react-router-dom";
-import { api, ApiError, type Me } from "./api";
+import { Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
+import { api, type Me } from "./api";
 import { LANGS, useI18n, type Lang } from "./i18n";
+import { Icon, type IconName } from "./icons";
 import Login from "./pages/Login";
 import Overview from "./pages/Overview";
 import Fronts from "./pages/Fronts";
@@ -26,15 +27,12 @@ export function useWs() {
 
 export default function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
-  const load = () =>
-    api<Me>("/me")
-      .then(setMe)
-      .catch((e) => setMe(e instanceof ApiError && e.status === 401 ? null : null));
+  const load = () => api<Me>("/me").then(setMe).catch(() => setMe(null));
   useEffect(() => {
     load();
   }, []);
   const { t } = useI18n();
-  if (me === undefined) return <div className="state">{t("loading")}</div>;
+  if (me === undefined) return <div className="login"><div className="muted">{t("loading")}</div></div>;
   if (me === null) return <Login onDone={load} />;
   const first = me.workspaces[0]?.slug;
   return (
@@ -47,16 +45,16 @@ export default function App() {
   );
 }
 
-const NAV: [string, string, string?][] = [
-  ["overview", "overview"],
-  ["fronts", "fronts"],
-  ["accounts", "accounts"],
-  ["catalog", "catalog"],
-  ["plays", "plays"],
-  ["kill-switches", "kill"],
-  ["ai", "ai", "ai.read"],
-  ["integrations", "integrations"],
-  ["audit", "audit", "audit.read"],
+type Nav = { path: string; key: string; icon: IconName; perm?: string };
+const NAV: Nav[] = [
+  { path: "overview", key: "overview", icon: "grid" },
+  { path: "fronts", key: "fronts", icon: "fronts" },
+  { path: "accounts", key: "accounts", icon: "users" },
+  { path: "plays", key: "plays", icon: "play" },
+  { path: "catalog", key: "catalog", icon: "book" },
+  { path: "ai", key: "ai", icon: "sparkle", perm: "ai.read" },
+  { path: "kill-switches", key: "kill", icon: "power" },
+  { path: "integrations", key: "integrations", icon: "plug" },
 ];
 
 function Shell() {
@@ -64,52 +62,65 @@ function Shell() {
   const { slug, w, can } = useWs();
   const { t, lang, setLang } = useI18n();
   const nav = useNavigate();
+  const loc = useLocation();
+  const [sheet, setSheet] = useState(false);
+  useEffect(() => setSheet(false), [loc.pathname]);
   if (!w) return <Navigate to="/" replace />;
+  const items = NAV.filter((n) => !n.perm || can(n.perm));
   const logout = async () => {
     await api("/auth/logout", { method: "POST" }).catch(() => undefined);
     refresh();
     nav("/");
   };
+  const initials = me.name.split(/\s+/).map((p) => p[0]).slice(0, 2).join("").toUpperCase();
+  const mobileMain = items.slice(0, 4);
+  const mobileMore = [...items.slice(4), ...(can("audit.read") ? [{ path: "audit", key: "audit", icon: "history" as IconName }] : [])];
   return (
     <div className="shell">
-      <aside className="side">
-        <div className="brand">
-          Binary XZ<small>{t("app")}</small>
-        </div>
-        <label>
-          {t("workspace")}
-          <select aria-label={t("workspace")} value={slug} onChange={(e) => nav(`/w/${e.target.value}/overview`)}>
-            {me.workspaces.map((x) => (
-              <option key={x.slug} value={x.slug}>
-                {x.name}
-                {x.is_demo ? " (demo)" : ""}
-              </option>
-            ))}
-          </select>
-        </label>
-        <nav>
-          {NAV.filter(([, , p]) => !p || can(p)).map(([path, key]) => (
-            <NavLink key={path} to={`/w/${slug}/${path}`}>
-              {t(key)}
-            </NavLink>
-          ))}
-        </nav>
-        <div className="foot">
-          <span>
-            {me.name} · {w.role}
-          </span>
-          <select aria-label="idioma" value={lang} onChange={(e) => setLang(e.target.value as Lang)}>
-            {LANGS.map((l) => (
-              <option key={l}>{l}</option>
-            ))}
-          </select>
-          <button className="btn ghost" onClick={logout}>
-            {t("logout")}
-          </button>
-        </div>
+      <aside className="rail" aria-label="menu">
+        <img className="logo" src="/logo.png" alt="Binary XZ" />
+        {items.map((n) => (
+          <NavLink key={n.path} to={`/w/${slug}/${n.path}`} aria-label={t(n.key)}>
+            <Icon name={n.icon} />
+            <span className="tip">{t(n.key)}</span>
+          </NavLink>
+        ))}
+        <div className="spacer" />
+        {can("audit.read") && (
+          <NavLink to={`/w/${slug}/audit`} aria-label={t("audit")}>
+            <Icon name="history" />
+            <span className="tip">{t("audit")}</span>
+          </NavLink>
+        )}
+        <button onClick={logout} aria-label={t("logout")}>
+          <Icon name="logout" />
+          <span className="tip">{t("logout")}</span>
+        </button>
       </aside>
+      <header className="top">
+        <div>
+          <div className="crumb"><span>Binary XZ</span><span className="c2"> / {w.name}</span></div>
+          <div className="sub">{t("tagline")}</div>
+        </div>
+        <div className="right">
+          {w.is_demo && <span className="pill demo">Demo</span>}
+          <label className="pill ws" style={{ flexDirection: "row" }}>
+            <select aria-label={t("workspace")} value={slug} onChange={(e) => nav(`/w/${e.target.value}/overview`)}>
+              {me.workspaces.map((x) => (
+                <option key={x.slug} value={x.slug}>{x.name}</option>
+              ))}
+            </select>
+          </label>
+          <label className="pill hide-m" style={{ flexDirection: "row" }}>
+            <select id="lang-select" aria-label={t("language")} value={lang} onChange={(e) => setLang(e.target.value as Lang)}>
+              {LANGS.map((l) => <option key={l}>{l}</option>)}
+            </select>
+          </label>
+          <span className="avatar" title={me.email}>{initials}</span>
+          <span className="who">{me.name} · {w.role}</span>
+        </div>
+      </header>
       <main>
-        {w.is_demo && <div className="demo-bar">{t("demo")}</div>}
         <Routes>
           <Route path="overview" element={<Overview />} />
           <Route path="fronts" element={<Fronts />} />
@@ -123,7 +134,42 @@ function Shell() {
           <Route path="audit" element={<Audit />} />
           <Route path="*" element={<Navigate to="overview" replace />} />
         </Routes>
+        <footer className="foot">
+          <span>{t("footer")}</span>
+          <span className="muted mono small">v0.1 · {lang}</span>
+        </footer>
       </main>
+      <nav className="tabbar" aria-label="menu">
+        {mobileMain.map((n) => (
+          <NavLink key={n.path} to={`/w/${slug}/${n.path}`}>
+            <Icon name={n.icon} />
+            {t(n.key).split(" ")[0]}
+          </NavLink>
+        ))}
+        <button onClick={() => setSheet((s) => !s)} aria-expanded={sheet}>
+          <Icon name="more" />
+          {t("more")}
+        </button>
+      </nav>
+      {sheet && (
+        <>
+          <div className="scrim" onClick={() => setSheet(false)} />
+          <div className="sheet" role="menu">
+            {mobileMore.map((n) => (
+              <NavLink key={n.path} to={`/w/${slug}/${n.path}`}>
+                <Icon name={n.icon} /> {t(n.key)}
+              </NavLink>
+            ))}
+            <label className="check" style={{ padding: "12px 6px" }}>
+              {t("language")}
+              <select value={lang} onChange={(e) => setLang(e.target.value as Lang)} style={{ width: "auto" }}>
+                {LANGS.map((l) => <option key={l}>{l}</option>)}
+              </select>
+            </label>
+            <button onClick={logout}><Icon name="logout" /> {t("logout")}</button>
+          </div>
+        </>
+      )}
     </div>
   );
 }

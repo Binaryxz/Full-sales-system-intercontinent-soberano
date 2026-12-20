@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useWs } from "../App";
 import { fmtDate, useI18n } from "../i18n";
+import { Icon } from "../icons";
 import { Async, Badge, Page, useApi } from "../ui";
 
 type L = { total: number; items: { id: string; name: string; country: string | null; source: string | null; score: number | null; owner: string | null; people: number }[] };
@@ -14,10 +15,12 @@ export default function Accounts() {
   const r = useApi<L>(`/w/${slug}/accounts?limit=100${term ? `&q=${encodeURIComponent(term)}` : ""}`);
   return (
     <Page
+      k="accounts"
+      art="wave"
       title={t("accounts")}
       actions={
         <form className="row" onSubmit={(e) => { e.preventDefault(); setTerm(q.trim()); }}>
-          <input aria-label={t("search")} placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
+          <input aria-label={t("search")} placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 280 }} />
           <button className="btn ghost">{t("search")}</button>
         </form>
       }
@@ -65,13 +68,13 @@ export function Account360() {
   const { t, lang } = useI18n();
   const r = useApi<A>(`/w/${slug}/accounts/${id}`);
   return (
-    <Page title={r.data?.account.name ?? t("accounts")} actions={<Link to={`/w/${slug}/accounts`}>← {t("back")}</Link>}>
+    <Page k="accounts" art={null} title={r.data?.account.name ?? t("accounts")} actions={<Link className="btn ghost sm" to={`/w/${slug}/accounts`}>← {t("back")}</Link>}>
       <Async q={r}>
         {(a) => (
           <>
-            {a.pii_masked && <div className="notice">{t("pii_masked")}</div>}
+            {a.pii_masked && <div className="notice warn"><Icon name="shield" size={18} />{t("pii_masked")}</div>}
             <div className="grid">
-              <div className="card"><div className="muted small">País</div>{a.account.country ?? "—"}</div>
+              <div className="card"><div className="muted small">País</div><div className="metric v" style={{ fontSize: 22 }}>{a.account.country ?? "—"}</div></div>
               <div className="card"><div className="muted small">{t("source")}</div>{a.account.source ?? "—"}</div>
               <div className="card"><div className="muted small">Score</div>{a.account.score ?? "—"}</div>
               <div className="card"><div className="muted small">{t("owner")}</div>{a.account.owner ?? "—"}</div>

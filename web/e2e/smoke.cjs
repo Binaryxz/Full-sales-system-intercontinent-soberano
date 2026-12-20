@@ -44,9 +44,9 @@ const problems = [];
   await p.goto(B + '/w/binary/catalog'); await p.click('tbody button >> nth=0'); await p.waitForSelector('[role=dialog] pre');
   await p.screenshot({ path: OUT + '/diretor_catalog_item.png' });
   // idioma
-  await p.selectOption('select[aria-label=idioma]', 'de-DE'); await p.goto(B + '/w/binary/overview'); await p.waitForLoadState('networkidle');
+  await p.selectOption('#lang-select', 'de-DE'); await p.goto(B + '/w/binary/overview'); await p.waitForLoadState('networkidle');
   await p.screenshot({ path: OUT + '/diretor_overview_de.png' });
-  await p.selectOption('select[aria-label=idioma]', 'pt-BR');
+  await p.selectOption('#lang-select', 'pt-BR');
   // analista: sem nav de auditoria/kill write; acesso direto à auditoria mostra "sem acesso"
   const a = await session('analista@binaryxz.com', AN_PW, ['/w/binary/overview', '/w/binary/kill-switches', '/w/binary/ai', '/w/binary/audit'], 'analista');
   const nav = await a.p.locator('nav').innerText();

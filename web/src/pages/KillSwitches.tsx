@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { api, ApiError } from "../api";
 import { useWs } from "../App";
 import { fmtDate, useI18n } from "../i18n";
+import { Icon } from "../icons";
 import { Async, Badge, ErrorBox, Page, useApi } from "../ui";
 
 type K = { id: string; scope: string; value: string; kinds: string[]; reason: string; created_by: string; created_at: string; released_at: string | null; released_by: string | null };
@@ -35,15 +36,15 @@ export default function KillSwitches() {
     }
   };
   return (
-    <Page title={t("kill")}>
+    <Page k="kill" title={t("kill")} art="rings">
       {write && (
-        <form className="card row" onSubmit={create} style={{ alignItems: "flex-end" }}>
+        <form className="card field-row" onSubmit={create}>
           <label>{t("scope")}
             <select value={f.scope} onChange={(e) => setF({ ...f, scope: e.target.value })}>{SCOPES.map((s) => <option key={s}>{s}</option>)}</select>
           </label>
           <label>{t("value")}<input required value={f.value} onChange={(e) => setF({ ...f, value: e.target.value })} /></label>
-          <label style={{ flex: 1 }}>{t("reason")}<input required minLength={3} value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></label>
-          <button className="btn danger">{t("new_kill")}</button>
+          <label>{t("reason")}<input required minLength={3} value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></label>
+          <div><button className="btn">{t("new_kill")} <Icon name="power" size={16} /></button></div>
         </form>
       )}
       {err && <ErrorBox e={err} />}
@@ -60,7 +61,7 @@ export default function KillSwitches() {
                     <td>{k.reason}</td>
                     <td className="small">{k.created_by}{k.released_by && <div className="muted">↳ {k.released_by}</div>}</td>
                     <td className="small">{fmtDate(k.created_at, lang)}{k.released_at && <div className="muted">↳ {fmtDate(k.released_at, lang)}</div>}</td>
-                    <td>{write && !k.released_at && <button className="btn ghost" onClick={() => release(k.id)}>{t("release")}</button>}</td>
+                    <td>{write && !k.released_at && <button className="btn ghost sm" onClick={() => release(k.id)}>{t("release")}</button>}</td>
                   </tr>
                 ))}
               </tbody>

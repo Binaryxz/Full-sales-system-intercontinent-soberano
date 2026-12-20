@@ -44,13 +44,21 @@ export function Badge({ v, kind }: { v: string; kind?: string }) {
   return <span className={`badge b-${kind ?? v}`}>{v}</span>;
 }
 
-export function Page({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
+export function Page({ k, title, actions, children, art, top }: { k?: string; title: string; actions?: ReactNode; children: ReactNode; art?: "heart" | "rings" | "wave" | null; top?: ReactNode }) {
+  const { t } = useI18n();
+  const src = art === null ? null : art === "heart" ? "/hero-heart.png" : art === "wave" ? "/ornament-wave.png" : "/ornament.png";
   return (
     <section className="page">
-      <header className="page-h">
-        <h1>{title}</h1>
-        <div className="row">{actions}</div>
+      <header className="hero">
+        <div>
+          {k && <div className="eyebrow">{t(`e_${k}`)}</div>}
+          <h1>{title}<span className="dot">.</span></h1>
+          {k && <p className="lead">{t(`l_${k}`)}</p>}
+          {actions && <div className="row actions">{actions}</div>}
+        </div>
+        {src && <img className={`art${art === "heart" ? " big" : ""}`} src={src} alt="" />}
       </header>
+      {top}
       {children}
     </section>
   );
