@@ -15,6 +15,9 @@ import AIFactory from "./pages/AIFactory";
 import Integrations from "./pages/Integrations";
 import Radar from "./pages/Radar";
 import Social from "./pages/Social";
+import Prospect from "./pages/Prospect";
+import Scanner from "./pages/Scanner";
+import Rotinas from "./pages/Rotinas";
 import Audit from "./pages/Audit";
 
 type Ctx = { me: Me; refresh: () => void };
@@ -59,6 +62,9 @@ const NAV: Nav[] = [
   { path: "kill-switches", key: "kill", icon: "power" },
   { path: "radar", key: "radar", icon: "radar" },
   { path: "social", key: "social", icon: "social" },
+  { path: "prospect", key: "prospect", icon: "users", perm: "prospect.read" },
+  { path: "scanner", key: "scanner", icon: "radar", perm: "scanner.read" },
+  { path: "rotinas", key: "rotinas", icon: "play" },
   { path: "integrations", key: "integrations", icon: "plug" },
 ];
 
@@ -138,6 +144,9 @@ function Shell() {
           <Route path="ai" element={<AIFactory />} />
           <Route path="radar" element={<Radar />} />
           <Route path="social" element={<Social />} />
+          <Route path="prospect" element={<Prospect />} />
+          <Route path="scanner" element={<Scanner />} />
+          <Route path="rotinas" element={<Rotinas />} />
           <Route path="integrations" element={<Integrations />} />
           <Route path="audit" element={<Audit />} />
           <Route path="*" element={<Navigate to="overview" replace />} />

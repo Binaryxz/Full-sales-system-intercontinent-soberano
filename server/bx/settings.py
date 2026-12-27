@@ -37,6 +37,13 @@ class Settings(BaseSettings):
     # Notícias: GDELT (aberto, 1 req/5 s) + feeds RSS setoriais filtrados pelo nome do concorrente.
     # Fábrica de conteúdo (repo Binaryxz/deepfake, fabrica/): pasta FABRICA_DATA com fabrica.sqlite e mídias.
     fabrica_data: str | None = None
+    # Scanner das operações (somente leitura). Token do Chatwoot só por variável/cofre; vazio = só importação de snapshot.
+    chatwoot_url: str = "https://chat.binaryxz.com"
+    chatwoot_token: SecretStr | None = None
+    # Conta do Chatwoot -> workspace. A Core (conta 9) nunca aparece no workspace da Binary e vice-versa.
+    chatwoot_accounts: str = "2=binary,3=binary,8=binary,10=binary,9=core"
+    # Prospecção Brasil: busca pública (Brave Search) para o enriquecimento; vazio = enriquecimento indisponível.
+    brave_key: SecretStr | None = None
     # Marca da fábrica -> workspace (prefixo do slug). Marca sem workspace não aparece em lugar nenhum.
     social_brands: str = "core-=core,binaryxz-=binary"
     radar_gdelt_url: str = "https://api.gdeltproject.org/api/v2/doc/doc"

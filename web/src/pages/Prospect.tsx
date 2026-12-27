@@ -1,0 +1,221 @@
+import { useState } from "react";
+import { api, ApiError, upload } from "../api";
+import { useWs } from "../App";
+import { useI18n } from "../i18n";
+import { Async, Badge, ErrorBox, Page, useApi } from "../ui";
+
+type Icp = { limiar: number; capital_maximo: number | null; max_funcionarios: number | null; ufs: string[]; buscar_decisor: boolean; lote_enriquecimento: number };
+type Visao = { modo: string; icp: Icp; busca_configurada: boolean; cnaes: { codigo: string; peso: number; descricao: string }[]; peso_total: number;
+  palavras_chave: string[]; resumo: { por_estagio: Record<string, number>; por_uf: { uf: string; n: number }[]; suprimidos: number; pendentes_enriquecimento: number; total: number };
+  lotes: { id: number; fonte: string; referencia: string | null; stats: Record<string, number>; por: string; em: string }[] };
+type Lead = { id: string; cnpj: string; razao_social: string; nome_fantasia: string | null; uf: string | null; municipio: string | null; capital_social: number | null;
+  match_cnae: number; motivo_match: string; palavra_chave: string | null; score: number; stage: string; decisor: string | null; decisor_qualificacao: string | null;
+  telefone: string | null; email: string | null; suprimido: boolean; enriquecido: boolean; site: string | null; confianca: string | null };
+type Detalhe = Lead & { score_reasons: string[]; cnaes_alvo: { codigo: string; peso: number; descricao: string }[]; telefones: { bruto: string; status: string; tipo: string | null; e164: string | null; nove_adicionado: boolean }[];
+  enrichment: Record<string, any>; discard_reason: string | null; decided_by: string | null; account_id: string | null; inicio_atividade: string | null };
+
+const ESTAGIOS = ["filtrado", "validado", "enriquecido", "aprovado", "descartado"];
+const KIND: Record<string, string> = { aprovado: "ok", enriquecido: "tracked", validado: "muted", filtrado: "muted", descartado: "bad" };
+const cnpjFmt = (c: string) => c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+const brl = (v: number | null) => (v == null ? "—" : v.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }));
+
+export default function Prospect() {
+  const { slug, can } = useWs();
+  const { t } = useI18n();
+  const q = useApi<Visao>(`/w/${slug}/prospect`);
+  const [stage, setStage] = useState("");
+  const [busca, setBusca] = useState("");
+  const [pagina, setPagina] = useState(1);
+  const [aberto, setAberto] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<ApiError | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [icp, setIcp] = useState(false);
+  const qs = new URLSearchParams({ limite: "50", pagina: String(pagina), ...(stage ? { stage } : {}), ...(busca ? { q: busca } : {}) });
+  const leads = useApi<{ total: number; itens: Lead[] }>(`/w/${slug}/prospect/leads?${qs}`);
+  const escreve = can("prospect.write");
+  async function importar(f: File | undefined) {
+    if (!f) return;
+    setBusy(true); setErr(null); setMsg(null);
+    try {
+      const r = await upload<{ stats: Record<string, number> }>(`/w/${slug}/prospect/importar`, { arquivo: f, referencia: f.name });
+      const s = r.stats;
+      setMsg(`${s.linhas_arquivo} linhas · ${s.fora_do_icp} fora do ICP · ${s.novos} novos · ${s.atualizados} atualizados · ${s.tel_validos} telefones válidos (${s.nove_adicionado} com 9º dígito corrigido) · ${s.suprimidos} em supressão.`);
+      q.reload(); leads.reload();
+    } catch (e) { setErr(e as ApiError); } finally { setBusy(false); }
+  }
+  async function enriquecer() {
+    setBusy(true); setErr(null); setMsg(null);
+    try {
+      const r = await api<{ modo: string; pendentes: number; enriquecidos: number; nota?: string; descartados_porte?: number }>(`/w/${slug}/prospect/enriquecer`, { method: "POST", body: {} });
+      setMsg(r.nota ?? `${r.enriquecidos} leads enriquecidos${r.descartados_porte ? `, ${r.descartados_porte} descartados por porte` : ""}.`);
+      q.reload(); leads.reload();
+    } catch (e) { setErr(e as ApiError); } finally { setBusy(false); }
+  }
+  const acoes = escreve && (
+    <>
+      <label className="btn sm ghost" style={{ cursor: "pointer" }}>Importar CSV de CNPJ<input type="file" accept=".csv,text/csv" hidden disabled={busy} onChange={(e) => importar(e.target.files?.[0])} /></label>
+      <button className="btn sm ghost" disabled={busy} onClick={enriquecer}>Enriquecer próximos</button>
+      <button className="btn sm ghost" onClick={() => setIcp(true)}>ICP</button>
+      <a className="btn sm ghost" href={`/api/w/${slug}/prospect/exportar.csv`}>Exportar aprovados</a>
+    </>
+  );
+  return (
+    <Page k="prospect" title={t("prospect")} art={null} actions={acoes}>
+      {msg && <div className="notice" role="status">{msg}</div>}
+      {err && <ErrorBox e={err} />}
+      <Async q={q}>
+        {(v) => (
+          <>
+            <div className="grid" style={{ marginBottom: 16 }}>
+              {ESTAGIOS.map((s) => (
+                <button key={s} className="card tight" style={{ textAlign: "left", cursor: "pointer", outline: stage === s ? "2px solid var(--mint)" : undefined }}
+                  aria-pressed={stage === s} onClick={() => { setPagina(1); setStage(stage === s ? "" : s); }}>
+                  <div className="eyebrow">{s}</div><strong>{(v.resumo.por_estagio[s] ?? 0).toLocaleString()}</strong>
+                </button>
+              ))}
+              <div className="card tight"><div className="eyebrow">Enriquecimento</div><strong><Badge v={v.modo} kind={v.modo === "on" ? "ok" : v.modo === "off" ? "muted" : "warn"} /></strong>
+                <div className="small muted">{v.resumo.pendentes_enriquecimento} na fila · busca {v.busca_configurada ? "configurada" : "sem chave (BX_BRAVE_KEY)"} · {v.resumo.suprimidos} suprimidos</div></div>
+            </div>
+            <div className="small muted" style={{ marginBottom: 8 }}>ICP: CNAEs alvo ≥ {Math.round(v.icp.limiar * 100)}% do peso ({v.peso_total} pontos) ou palavra-chave de fintech · capital até {brl(v.icp.capital_maximo)} · até {v.icp.max_funcionarios ?? "∞"} funcionários{v.icp.ufs.length ? ` · UFs ${v.icp.ufs.join(", ")}` : ""}. Sem CPF, sem data broker e sem checagem não oficial de WhatsApp.</div>
+            {icp && <IcpForm v={v} fechar={() => { setIcp(false); q.reload(); }} />}
+          </>
+        )}
+      </Async>
+      <div className="row" style={{ gap: 8, margin: "8px 0" }}>
+        <input placeholder="Razão social, fantasia ou CNPJ" value={busca} onChange={(e) => { setPagina(1); setBusca(e.target.value); }} />
+      </div>
+      <Async q={leads} isEmpty={(d) => !d.itens.length}>
+        {(d) => (
+          <>
+            <div className="small muted">{d.total.toLocaleString()} leads</div>
+            <div className="tablewrap"><table>
+              <thead><tr><th>Empresa</th><th>UF</th><th>Score</th><th>CNAE</th><th>Decisor</th><th>Contato</th><th>Estágio</th></tr></thead>
+              <tbody>{d.itens.map((l) => (
+                <tr key={l.id}>
+                  <td><button className="link" onClick={() => setAberto(l.id)}>{l.nome_fantasia || l.razao_social}</button><div className="small muted">{cnpjFmt(l.cnpj)}</div></td>
+                  <td>{l.uf ?? "—"}</td><td><strong>{l.score}</strong></td>
+                  <td className="small">{Math.round(l.match_cnae * 100)}%{l.palavra_chave ? ` · "${l.palavra_chave}"` : ""}</td>
+                  <td className="small">{l.decisor ?? "—"}<div className="muted">{l.decisor_qualificacao ?? ""}</div></td>
+                  <td className="small">{l.telefone ?? "—"}<div className="muted">{l.email ?? ""}{l.site ? ` · ${l.site}` : ""}</div></td>
+                  <td><Badge v={l.stage} kind={KIND[l.stage]} />{l.suprimido && <Badge v="supressão" kind="bad" />}</td>
+                </tr>
+              ))}</tbody>
+            </table></div>
+            <div className="row" style={{ gap: 8, marginTop: 10 }}>
+              <button className="btn sm ghost" disabled={pagina <= 1} onClick={() => setPagina(pagina - 1)}>Anterior</button>
+              <button className="btn sm ghost" disabled={pagina * 50 >= d.total} onClick={() => setPagina(pagina + 1)}>Próxima</button>
+            </div>
+          </>
+        )}
+      </Async>
+      {aberto && <Gaveta id={aberto} escreve={escreve} fechar={() => setAberto(null)} mudou={() => { q.reload(); leads.reload(); }} />}
+    </Page>
+  );
+}
+
+function IcpForm({ v, fechar }: { v: Visao; fechar: () => void }) {
+  const { slug, can } = useWs();
+  const [f, setF] = useState({ ...v.icp, ufs: v.icp.ufs.join(",") });
+  const [err, setErr] = useState<ApiError | null>(null);
+  async function salvar() {
+    setErr(null);
+    try {
+      await api(`/w/${slug}/prospect/icp`, { method: "PUT", body: { ...f, limiar: Number(f.limiar), capital_maximo: f.capital_maximo === null || String(f.capital_maximo) === "" ? null : Number(f.capital_maximo),
+        max_funcionarios: f.max_funcionarios === null || String(f.max_funcionarios) === "" ? null : Number(f.max_funcionarios), lote_enriquecimento: Number(f.lote_enriquecimento),
+        ufs: f.ufs.split(",").map((s) => s.trim()).filter(Boolean) } });
+      fechar();
+    } catch (e) { setErr(e as ApiError); }
+  }
+  return (
+    <div className="card" style={{ marginBottom: 12 }}>
+      <h3>ICP da prospecção</h3>
+      <div className="grid">
+        <label className="small">Limiar de aderência CNAE (0,35 = 35%)<input type="number" step="0.05" min="0.05" max="1" value={f.limiar} onChange={(e) => setF({ ...f, limiar: Number(e.target.value) })} /></label>
+        <label className="small">Capital social máximo (R$)<input type="number" value={f.capital_maximo ?? ""} onChange={(e) => setF({ ...f, capital_maximo: e.target.value === "" ? null : Number(e.target.value) })} /></label>
+        <label className="small">Máx. funcionários (LinkedIn)<input type="number" value={f.max_funcionarios ?? ""} onChange={(e) => setF({ ...f, max_funcionarios: e.target.value === "" ? null : Number(e.target.value) })} /></label>
+        <label className="small">UFs (vazio = Brasil todo)<input value={f.ufs} onChange={(e) => setF({ ...f, ufs: e.target.value })} placeholder="SP,RJ,MG" /></label>
+        <label className="small">Lote de enriquecimento<input type="number" min="1" max="200" value={f.lote_enriquecimento} onChange={(e) => setF({ ...f, lote_enriquecimento: Number(e.target.value) })} /></label>
+        <label className="small"><input type="checkbox" checked={f.buscar_decisor} onChange={(e) => setF({ ...f, buscar_decisor: e.target.checked })} /> buscar LinkedIn do decisor</label>
+      </div>
+      <details className="small"><summary>CNAEs alvo e pesos ({v.peso_total} pontos)</summary>
+        <ul>{v.cnaes.map((c) => <li key={c.codigo}>{c.codigo} · peso {c.peso} · {c.descricao}</li>)}</ul>
+        <div className="muted">Palavras-chave: {v.palavras_chave.join(", ")}</div>
+      </details>
+      {err && <ErrorBox e={err} />}
+      <div className="row" style={{ gap: 8 }}>
+        {can("prospect.write") && <button className="btn sm" onClick={salvar}>Salvar ICP</button>}
+        <button className="btn sm ghost" onClick={fechar}>Fechar</button>
+      </div>
+    </div>
+  );
+}
+
+function Gaveta({ id, escreve, fechar, mudou }: { id: string; escreve: boolean; fechar: () => void; mudou: () => void }) {
+  const { slug } = useWs();
+  const q = useApi<Detalhe>(`/w/${slug}/prospect/leads/${id}`);
+  const [motivo, setMotivo] = useState("");
+  const [err, setErr] = useState<ApiError | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function decidir(acao: "aprovar" | "descartar" | "reabrir") {
+    setBusy(true); setErr(null);
+    try { await api(`/w/${slug}/prospect/leads/${id}/decisao`, { method: "POST", body: { acao, motivo: motivo || null } }); q.reload(); mudou(); }
+    catch (e) { setErr(e as ApiError); } finally { setBusy(false); }
+  }
+  async function enriquecer() {
+    setBusy(true); setErr(null);
+    try { await api(`/w/${slug}/prospect/enriquecer`, { method: "POST", body: { ids: [id] } }); q.reload(); mudou(); }
+    catch (e) { setErr(e as ApiError); } finally { setBusy(false); }
+  }
+  async function esquecer() {
+    if (!window.confirm("Apagar este lead (eliminação LGPD)?")) return;
+    try { await api(`/w/${slug}/prospect/leads/${id}`, { method: "DELETE" }); mudou(); fechar(); } catch (e) { setErr(e as ApiError); }
+  }
+  return (
+    <>
+      <div className="scrim" onClick={fechar} />
+      <aside className="drawer" role="dialog" aria-label="Lead" style={{ width: "min(640px, 100%)" }}>
+        <Async q={q}>
+          {(l) => (
+            <>
+              <div className="eyebrow">{cnpjFmt(l.cnpj)} · {l.uf ?? ""} {l.municipio ?? ""}</div>
+              <h1>{l.nome_fantasia || l.razao_social} <Badge v={l.stage} kind={KIND[l.stage]} /></h1>
+              <div className="small muted">{l.razao_social} · capital {brl(l.capital_social)} · início {l.inicio_atividade ?? "—"}</div>
+              {l.suprimido && <div className="notice">Contato em lista de supressão (opt-out): não vira conta nem é contatado.</div>}
+              <div><strong>Score {l.score}</strong><ul className="small">{l.score_reasons.map((r, i) => <li key={i}>{r}</li>)}</ul></div>
+              <div className="small"><strong>CNAEs alvo</strong>: {l.cnaes_alvo.map((c) => `${c.codigo} (peso ${c.peso}) ${c.descricao}`).join(" · ") || "nenhum (entrou por palavra-chave)"}</div>
+              <div className="small"><strong>Decisor</strong>: {l.decisor ?? "não identificado"} {l.decisor_qualificacao ? `· ${l.decisor_qualificacao}` : ""}</div>
+              <div className="small"><strong>Telefones da Receita</strong>: {l.telefones.map((p, i) => <span key={i}>{p.e164 ?? p.bruto} <Badge v={p.status + (p.tipo ? ` · ${p.tipo}` : "") + (p.nove_adicionado ? " · 9º dígito" : "")} kind={p.status === "valido" ? "ok" : "warn"} /> </span>)}{!l.telefones.length && "—"} · e-mail {l.email ?? "—"}</div>
+              {l.enrichment && Object.keys(l.enrichment).length > 0 && (
+                <div className="card tight small">
+                  <strong>Enriquecimento</strong> (confiança {l.enrichment.confianca ?? "—"})
+                  <ul>{["site_oficial", "telefone_comercial", "whatsapp_publico", "linkedin_empresa", "linkedin_decisor", "porte_linkedin"].filter((k) => l.enrichment[k]).map((k) => (
+                    <li key={k}>{k.replace(/_/g, " ")}: {String(l.enrichment[k])}{l.enrichment.fontes?.[k] && <> · <a className="link" href={l.enrichment.fontes[k]} target="_blank" rel="noopener noreferrer">fonte</a></>}</li>))}</ul>
+                  {l.enrichment.motivo && <div>{l.enrichment.motivo}</div>}
+                  <div className="muted">{(l.enrichment.buscas ?? []).length} buscas</div>
+                </div>
+              )}
+              {l.discard_reason && <div className="small">Descartado: {l.discard_reason}</div>}
+              {l.decided_by && <div className="small muted">Decisão: {l.decided_by}</div>}
+              {err && <ErrorBox e={err} />}
+              {escreve && (
+                <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                  {l.stage !== "aprovado" && l.stage !== "descartado" && <>
+                    {!l.enriquecido && <button className="btn sm ghost" disabled={busy} onClick={enriquecer}>Enriquecer</button>}
+                    <button className="btn sm" disabled={busy || l.suprimido} onClick={() => decidir("aprovar")}>Aprovar → CRM</button>
+                    <input placeholder="Motivo do descarte" value={motivo} onChange={(e) => setMotivo(e.target.value)} />
+                    <button className="btn sm ghost" disabled={busy || !motivo} onClick={() => decidir("descartar")}>Descartar</button>
+                  </>}
+                  {l.stage === "descartado" && <button className="btn sm ghost" disabled={busy} onClick={() => decidir("reabrir")}>Reabrir</button>}
+                  {l.account_id && <a className="btn sm ghost" href={`/w/${slug}/accounts/${l.account_id}`}>Abrir conta</a>}
+                  <button className="btn sm ghost" onClick={esquecer}>Apagar (LGPD)</button>
+                </div>
+              )}
+              <button className="btn ghost" onClick={fechar}>Fechar</button>
+            </>
+          )}
+        </Async>
+      </aside>
+    </>
+  );
+}

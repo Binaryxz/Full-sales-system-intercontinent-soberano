@@ -523,3 +523,128 @@ def test_social_queue_approval_and_isolation(app_client, tmp_path):
         d.patch("/api/w/binary/integrations/social", json={"mode": "off", "reason": "fim do teste"}, headers=H)
     finally:
         social._fabrica_factory = None
+
+
+LEADS_CSV = """cnpj,razao_social,nome_fantasia,cnae_fiscal_principal,cnae_fiscal_secundaria,data_inicio_atividade,capital_social,uf,municipio,ddd_1,telefone_1,ddd_2,telefone_2,correio_eletronico,nome_decisor,documento_decisor,qualificacao_socio,data_entrada_sociedade
+11111111000111,PAGFACIL SOLUCOES DE PAGAMENTO LTDA,PAGFACIL,6619302,"7490104,6209100",20200101,250000,SP,7107,11,87654321,,,contato@pagfacil.com.br,MARIA ADMIN,***654321**,49,20210101
+22222222000122,PADARIA DO ZE LTDA,PADARIA,1091101,,20200101,50000,MG,4123,31,33334444,,,,,,,
+33333333000133,XYZ FINTECH LTDA,,6201501,,20190101,20000,RJ,6001,21,999999999,,,optout@xyz.com,ANA,***1**,65,20190101
+"""
+
+
+def test_prospect_import_enrich_approve_flow(app_client):
+    import bx.api.prospect as P
+    from bx.db.models import Suppression, Workspace
+    from bx.db.session import factory
+    from bx.policy.suppression import key_hash
+    from sqlalchemy import select
+    with factory()() as db:
+        ws = db.scalar(select(Workspace).where(Workspace.slug == "binary"))
+        db.add(Suppression(workspace_id=ws.id, channel="*", key_hash=key_hash("optout@xyz.com"), key_hint="•xyz.com",
+                           reason="opt-out", source="teste"))
+        db.commit()
+    d = login(app_client, "diretor@binaryxz.com")
+    ov = d.get("/api/w/binary/prospect").json()
+    assert ov["modo"] == "off" and ov["peso_total"] == 23 and ov["icp"]["limiar"] == 0.35
+    r = d.post("/api/w/binary/prospect/importar", files={"arquivo": ("leads.csv", LEADS_CSV, "text/csv")}, headers=H)
+    assert r.status_code == 200, r.text
+    st = r.json()["stats"]
+    assert st["linhas_arquivo"] == 3 and st["fora_do_icp"] == 1 and st["novos"] == 2 and st["suprimidos"] == 1
+    itens = d.get("/api/w/binary/prospect/leads").json()["itens"]
+    pag = next(i for i in itens if i["cnpj"].startswith("1111"))
+    xyz = next(i for i in itens if i["cnpj"].startswith("3333"))
+    assert pag["telefone"] == "+5511987654321" and pag["stage"] == "validado" and pag["decisor"] == "MARIA ADMIN"
+    assert xyz["suprimido"] and xyz["score"] == 0 and pag["score"] > 0
+    full = d.get(f"/api/w/binary/prospect/leads/{pag['id']}").json()
+    assert full["telefones"][0]["nove_adicionado"] and "87654321" not in str(full["telefones"][0]["bruto"])
+    assert any("aderência CNAE" in x for x in full["score_reasons"])
+    # enriquecimento: off → nada; dry_run → só diz o que faria; on → busca com fonte
+    assert d.post("/api/w/binary/prospect/enriquecer", json={}, headers=H).json()["enriquecidos"] == 0
+    d.patch("/api/w/binary/integrations/prospect", json={"mode": "dry_run", "reason": "homologação"}, headers=H)
+    dr = d.post("/api/w/binary/prospect/enriquecer", json={}, headers=H).json()
+    assert dr["modo"] == "dry_run" and dr["pendentes"] == 1 and dr["enriquecidos"] == 0   # suprimido fica fora
+    d.patch("/api/w/binary/integrations/prospect", json={"mode": "on", "reason": "teste"}, headers=H)
+    P._search_factory = lambda: (lambda q: [{"titulo": "PagFacil", "url": "https://pagfacil.com.br/", "resumo": "PagFacil"}])
+    try:
+        on = d.post("/api/w/binary/prospect/enriquecer", json={}, headers=H).json()
+    finally:
+        P._search_factory = None
+    assert on["enriquecidos"] == 1
+    full = d.get(f"/api/w/binary/prospect/leads/{pag['id']}").json()
+    assert full["stage"] == "enriquecido" and full["enrichment"]["site_oficial"] == "https://pagfacil.com.br"
+    # suprimido não vira conta; descartar exige motivo; aprovar cria Conta + Pessoa e mapa de identidade
+    assert d.post(f"/api/w/binary/prospect/leads/{xyz['id']}/decisao", json={"acao": "aprovar"}, headers=H).status_code == 409
+    assert d.post(f"/api/w/binary/prospect/leads/{xyz['id']}/decisao", json={"acao": "descartar"}, headers=H).status_code == 422
+    ap = d.post(f"/api/w/binary/prospect/leads/{pag['id']}/decisao", json={"acao": "aprovar"}, headers=H).json()
+    assert ap["stage"] == "aprovado" and ap["account_id"]
+    conta = d.get(f"/api/w/binary/accounts/{ap['account_id']}").json()
+    assert conta["account"]["name"] == "PAGFACIL" and {p["persona"] for p in conta["people"]} == {"decisor", "empresa"}
+    csv_out = d.get("/api/w/binary/prospect/exportar.csv").text
+    assert csv_out.splitlines()[0].startswith("nome,primeiro_nome,telefone") and "5511987654321" in csv_out
+    # isolamento e permissões
+    k = login(app_client, "core2@corebr.io")
+    assert k.get(f"/api/w/binary/prospect/leads/{pag['id']}").status_code in (403, 404)
+    assert k.get("/api/w/core/prospect/leads").json()["total"] == 0
+    a = login(app_client, "leitor@binaryxz.com")
+    assert a.get("/api/w/binary/prospect/leads").status_code == 200
+    d = login(app_client, "diretor@binaryxz.com")
+    log = {e["action"] for e in d.get("/api/w/binary/audit").json()["items"]}
+    assert {"prospect.importar", "prospect.enriquecer", "prospect.aprovar", "prospect.exportar"} <= log
+    assert d.delete(f"/api/w/binary/prospect/leads/{xyz['id']}", headers=H).json()["ok"]
+
+
+SNAP = {"generated_at": "2026-12-27T10:00:00+00:00", "source": "https://chat.example", "window_days": 30,
+        "accounts": [{"id": 2, "name": "Binary XZ"}, {"id": 9, "name": "Core"}],
+        "inboxes": [{"account_id": 2, "account": "Binary XZ", "id": 107, "name": "NewSales3", "channel": "Whatsapp",
+                     "janela": {"conversas_ativas": 1, "sem_resposta_nossa": 6}},
+                    {"account_id": 9, "account": "Core", "id": 112, "name": "Core BR", "channel": "Whatsapp"}],
+        "openings": [], "labels": {"2": {"ligar": 1}, "9": {}}, "stages": {}, "calls": {"2": {"ligar": 1}},
+        "meta_numbers": [{"inbox_id": 112, "inbox": "Core BR", "quality_rating": "RED"}], "meta_templates": [],
+        "conversations": [
+            {"account_id": 2, "inbox_id": 107, "id": 501, "contato": "Lead Binary", "classes": {"pergunta": 1},
+             "sem_resposta_nossa": True, "iniciada_por": "contato", "ultima_atividade": 10, "labels": ["ligar"],
+             "historico": [{"t": 1, "de": "contato", "texto": "quanto custa o fintech os?", "classe": "pergunta"}]},
+            {"account_id": 9, "inbox_id": 112, "id": 777, "contato": "Escritório Core", "classes": {"optout": 1},
+             "historico": [{"t": 1, "de": "contato", "texto": "SAIR", "classe": "optout"}]}]}
+
+
+def test_scanner_import_isolation_and_live_gate(app_client):
+    import json as _json
+    import bx.api.scanner as SC
+    d = login(app_client, "diretor@binaryxz.com")
+    assert d.get("/api/w/binary/scanner").json()["snapshot"] is None
+    up = d.post("/api/w/binary/scanner/importar", files={"arquivo": ("s.json", _json.dumps(SNAP), "application/json")}, headers=H)
+    assert up.status_code == 200 and list(up.json()["gravados"]) == ["binary"]      # parte da Core não entra pela Binary
+    ov = d.get("/api/w/binary/scanner").json()["snapshot"]
+    assert [a["id"] for a in ov["accounts"]] == [2] and ov["meta_numbers"] == [] and ov["conversas"] == 1
+    assert any("esperando resposta" in f["texto"] for f in ov["findings"])
+    lst = d.get("/api/w/binary/scanner/conversas?sem_resposta=true").json()
+    assert lst["total"] == 1 and lst["itens"][0]["ultima"].startswith("quanto custa")
+    c = d.get("/api/w/binary/scanner/conversas/2/501").json()
+    assert c["deep_link"].endswith("/app/accounts/2/conversations/501") and c["historico"][0]["classe"] == "pergunta"
+    assert d.get("/api/w/binary/scanner/conversas/9/777").status_code == 404
+    assert d.post("/api/w/binary/scanner/importar", files={"arquivo": ("x.json", "{}", "application/json")}, headers=H).status_code == 422
+    # leitor (analyst) lê; não importa; Core não vê a Binary
+    a = login(app_client, "leitor@binaryxz.com")
+    assert a.get("/api/w/binary/scanner").status_code == 200
+    assert a.post("/api/w/binary/scanner/importar", files={"arquivo": ("s.json", "{}", "application/json")}, headers=H).status_code == 403
+    k = login(app_client, "core2@corebr.io")
+    assert k.get("/api/w/core/scanner").json()["snapshot"] is None
+    up = k.post("/api/w/core/scanner/importar", files={"arquivo": ("s.json", _json.dumps(SNAP), "application/json")}, headers=H)
+    core = k.get("/api/w/core/scanner").json()["snapshot"]
+    assert list(up.json()["gravados"]) == ["core"] and core["meta_numbers"][0]["quality_rating"] == "RED"
+    assert any("RED" in f["texto"] for f in core["findings"])
+    # varredura ao vivo: off recusa; on com runner falso grava
+    d = login(app_client, "diretor@binaryxz.com")
+    assert d.post("/api/w/binary/scanner/rodar", headers=H).status_code == 409
+    d.patch("/api/w/binary/integrations/scanner", json={"mode": "on", "reason": "leitura"}, headers=H)
+    SC._runner = lambda base, token, dias: SNAP | {"generated_at": "2026-12-28T10:00:00+00:00"}
+    try:
+        assert d.post("/api/w/binary/scanner/rodar?dias=7", headers=H).json()["iniciado"]
+    finally:
+        SC._runner = None
+    assert d.get("/api/w/binary/scanner").json()["snapshot"]["generated_at"].startswith("2026-12-28")
+    rot = d.get("/api/w/binary/rotinas").json()
+    ids = {r["id"] for r in rot["rotinas"]}
+    assert "binary_manha_wati" in ids and "core_disparo_manha" not in ids and rot["requisitos"]
+    assert "core_disparo_manha" in {r["id"] for r in login(app_client, "core2@corebr.io").get("/api/w/core/rotinas").json()["rotinas"]}

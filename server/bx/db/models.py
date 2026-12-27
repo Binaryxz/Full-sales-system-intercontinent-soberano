@@ -516,3 +516,76 @@ class RadarRun(Base):
     started_at: Mapped[datetime] = _created()
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     stats: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
+
+
+# ---- prospecção Brasil (base pública de CNPJ) ---------------------------------------------------------
+PROSPECT_STAGES = ("filtrado", "validado", "enriquecido", "aprovado", "descartado")
+
+
+class ProspectBatch(Base):
+    """Lote importado: de onde veio (arquivos da Receita, CSV), parâmetros do filtro e contagens."""
+    __tablename__ = "prospect_batch"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    source: Mapped[str] = mapped_column(String(40), nullable=False)        # receita_arquivos | csv
+    reference: Mapped[str | None] = mapped_column(String(300))             # período/arquivo de origem
+    params: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
+    stats: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
+    created_by: Mapped[str] = mapped_column(String(254), nullable=False)
+    created_at: Mapped[datetime] = _created()
+
+
+class ProspectLead(Base):
+    __tablename__ = "prospect_lead"
+    __table_args__ = (UniqueConstraint("workspace_id", "cnpj"),
+                      CheckConstraint("stage IN ('filtrado','validado','enriquecido','aprovado','descartado')",
+                                      name="ck_prospect_stage"),
+                      Index("ix_prospect_ws_stage", "workspace_id", "stage"))
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    batch_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("prospect_batch.id", ondelete="SET NULL"))
+    cnpj: Mapped[str] = mapped_column(String(14), nullable=False)
+    razao_social: Mapped[str] = mapped_column(String(255), nullable=False)
+    nome_fantasia: Mapped[str | None] = mapped_column(String(255))
+    uf: Mapped[str | None] = mapped_column(String(2))
+    municipio: Mapped[str | None] = mapped_column(String(80))
+    capital_social: Mapped[float | None] = mapped_column()
+    inicio_atividade: Mapped[str | None] = mapped_column(String(10))
+    cnae_principal: Mapped[str | None] = mapped_column(String(7))
+    cnaes_alvo: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+    match_cnae: Mapped[float] = mapped_column(nullable=False, default=0)
+    motivo_match: Mapped[str] = mapped_column(String(20), nullable=False)
+    palavra_chave: Mapped[str | None] = mapped_column(String(60))
+    score: Mapped[float] = mapped_column(nullable=False, default=0)
+    score_reasons: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+    email: Mapped[str | None] = mapped_column(String(254))                 # e-mail corporativo declarado à Receita
+    phones: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)   # [{bruto, status, tipo, e164}]
+    phone_e164: Mapped[str | None] = mapped_column(String(20))             # melhor telefone da empresa
+    decisor_nome: Mapped[str | None] = mapped_column(String(255))          # sem CPF: minimização (LGPD)
+    decisor_qualificacao: Mapped[str | None] = mapped_column(String(40))
+    decisor_admin: Mapped[bool | None] = mapped_column(Boolean)
+    enrichment: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)  # site, telefone, linkedin, fontes...
+    enriched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    suppressed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    stage: Mapped[str] = mapped_column(String(12), nullable=False, default="filtrado")
+    discard_reason: Mapped[str | None] = mapped_column(String(200))
+    decided_by: Mapped[str | None] = mapped_column(String(254))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    account_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("account.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+# ---- scanner das operações (Chatwoot, Meta) ----------------------------------------------------------
+class ScanSnapshot(Base):
+    """Foto de uma varredura somente leitura. `summary` = agregados; `conversations` = histórico (dado pessoal)."""
+    __tablename__ = "scan_snapshot"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    source: Mapped[str] = mapped_column(String(200), nullable=False)
+    window_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    summary: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
+    conversations: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+    created_by: Mapped[str] = mapped_column(String(254), nullable=False)
+    created_at: Mapped[datetime] = _created()

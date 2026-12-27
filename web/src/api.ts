@@ -43,3 +43,22 @@ export type Me = {
   name: string;
   workspaces: { slug: string; name: string; is_demo: boolean; role: string; permissions: string[] }[];
 };
+
+// Upload de arquivo (multipart): mesmo cookie de sessão e cabeçalho CSRF; sem Content-Type manual (o navegador define o boundary).
+export async function upload<T = any>(path: string, fields: Record<string, string | Blob>): Promise<T> {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(fields)) fd.append(k, v);
+  let r: Response;
+  try {
+    r = await fetch(`/api${path}`, { method: "POST", headers: { Accept: "application/json", "X-BX-CSRF": "1" }, credentials: "same-origin", body: fd });
+  } catch {
+    throw new ApiError(0, "network");
+  }
+  const text = await r.text();
+  const data = text ? safeJson(text) : null;
+  if (!r.ok) {
+    const d = data?.detail;
+    throw new ApiError(r.status, typeof d === "string" ? d : Array.isArray(d) ? d.map((x: any) => x.msg).join("; ") : r.statusText);
+  }
+  return data as T;
+}

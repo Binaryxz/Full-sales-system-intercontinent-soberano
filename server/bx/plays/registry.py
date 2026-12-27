@@ -147,6 +147,33 @@ def _radar(ctx, log):
     return f"{tracked} concorrentes; {changes} mudanças de site e {sum(n for _, n in items)} publicações em 24 h"
 
 
+def _prospect(ctx, log):
+    """Funil da prospecção BR (base aberta de CNPJ): só leitura."""
+    from bx.prospect.service import resumo
+    r = resumo(ctx["db"], ctx["ws"])
+    if not r["total"]:
+        return Skip("nenhum lead importado")
+    for st, n in r["por_estagio"].items():
+        log(f"{st}: {n}")
+    return f"{r['total']} leads; {r['pendentes_enriquecimento']} na fila de enriquecimento; {r['suprimidos']} em supressão"
+
+
+def _scanner(ctx, log):
+    """Último scanner do Chatwoot: achados ruins e conversas esperando resposta (só leitura)."""
+    from bx.db.models import ScanSnapshot
+    db, ws = ctx["db"], ctx["ws"]
+    s = db.scalar(select(ScanSnapshot).where(ScanSnapshot.workspace_id == ws.id).order_by(ScanSnapshot.generated_at.desc()).limit(1))
+    if s is None:
+        return Skip("sem varredura")
+    ruins = [f for f in s.summary.get("findings", []) if f.get("nivel") == "ruim"]
+    for f in ruins[:8]:
+        log(f["texto"])
+    idade = (datetime.now(timezone.utc) - s.generated_at).total_seconds() / 3600
+    if idade > 48:
+        log(f"varredura com {idade:.0f} h: rode de novo")
+    return f"{len(ruins)} problemas na última varredura ({s.generated_at:%d/%m %H:%M})"
+
+
 DAILY_READ = PlayDefinition("rotina_diaria", [
     Step("Ingestão Chatwoot/Wati", _ingest),
     Step("Pendências de resposta", _pending),
@@ -155,6 +182,8 @@ DAILY_READ = PlayDefinition("rotina_diaria", [
     Step("Guardrails de experimentos", _experiments),
     Step("Modelos pendentes de aprovação", _catalog),
     Step("Radar de concorrentes", _radar),
+    Step("Prospecção BR", _prospect),
+    Step("Scanner do Chatwoot", _scanner),
 ], snapshot=_snapshot)
 
 PLAYS = {DAILY_READ.name: DAILY_READ}

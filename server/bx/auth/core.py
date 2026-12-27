@@ -36,6 +36,11 @@ PERMISSIONS: dict[str, frozenset[str]] = {
     "radar.write": frozenset({"admin", "director", "analyst"}),
     # Aprovar post para publicação é decisão de dono/diretor (regra da fábrica: aprovação explícita).
     "social.approve": frozenset({"admin", "director"}),
+    # Leads e conversas têm dado pessoal: só quem trabalha com eles (sem viewer/approver).
+    "prospect.read": frozenset({"admin", "director", "operator", "analyst", "data_steward"}),
+    "prospect.write": frozenset({"admin", "director", "operator", "analyst"}),
+    "scanner.read": frozenset({"admin", "director", "operator", "analyst"}),
+    "scanner.write": frozenset({"admin", "director"}),
 }
 
 

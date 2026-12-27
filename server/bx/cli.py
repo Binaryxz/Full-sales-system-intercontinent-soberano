@@ -122,6 +122,42 @@ def cmd_radar_collect(a):
         print("outra instância já está coletando" if st is None else st)
 
 
+def cmd_scanner(a):
+    """Varredura somente leitura do Chatwoot (+ Meta). Grava JSON (para importar no painel) e/ou direto no banco."""
+    from bx.scanner.chatwoot import meta_graph, scan
+    from bx.settings import get_settings
+    s = get_settings()
+    token = s.chatwoot_token.get_secret_value() if s.chatwoot_token else None   # sem token: o proxy da sessão injeta
+    meta = None if a.sem_meta else meta_graph(s.meta_token.get_secret_value() if s.meta_token else None)
+    snap = scan(a.url or s.chatwoot_url, token, days=a.dias, accounts=a.conta or None, meta=meta,
+                max_conv_per_account=a.max_conversas, log=lambda m: print(m, file=sys.stderr, flush=True))
+    if a.saida:
+        with open(a.saida, "w", encoding="utf-8") as fh:
+            json.dump(snap, fh, ensure_ascii=False)
+        print(f"snapshot em {a.saida} (tem dado pessoal: não versione)", file=sys.stderr)
+    if a.gravar:
+        from bx.api.scanner import _gravar
+        with _db() as db:
+            print(_gravar(db, snap, "cli"))
+            db.commit()
+
+
+def cmd_prospect_receita(a):
+    """Filtra os arquivos abertos da Receita (Estabelecimentos, Empresas, Sócios) e importa no workspace."""
+    from sqlalchemy import select as _select
+    from bx.db.models import Workspace
+    from bx.prospect import cnpj as C
+    from bx.prospect import service as S
+    with _db() as db:
+        ws = db.scalar(_select(Workspace).where(Workspace.slug == a.workspace))
+        cfg = S.icp(db, ws)
+        r = C.filtrar(C.expandir(a.estabelecimentos), C.expandir(a.empresas), C.expandir(a.socios or []),
+                      C.Filtro(limiar=cfg["limiar"], capital_maximo=cfg["capital_maximo"]))
+        lote = S.importar(db, ws, r.leads, "receita_arquivos", a.referencia, "cli", {**cfg, **r.stats})
+        db.commit()
+        print({"lote": lote.id, **r.stats, **lote.stats})
+
+
 def cmd_serve(a):
     import uvicorn
     uvicorn.run("bx.api.app:app", host=a.host, port=a.port, proxy_headers=True)
@@ -155,6 +191,22 @@ def main(argv: list[str] | None = None) -> None:
     b.add_argument("--admin-email", default=os.environ.get("BX_ADMIN_EMAIL"))
     b.add_argument("--demo", action="store_true", default=os.environ.get("BX_SEED_DEMO") == "true")
     b.set_defaults(fn=cmd_bootstrap)
+    sc = sub.add_parser("scanner", help="varredura somente leitura do Chatwoot e da Meta")
+    sc.add_argument("--url")
+    sc.add_argument("--dias", type=int, default=30)
+    sc.add_argument("--conta", type=int, action="append", help="id da conta do Chatwoot (repetível); padrão: todas")
+    sc.add_argument("--max-conversas", type=int, default=6000)
+    sc.add_argument("--saida", help="arquivo JSON do snapshot")
+    sc.add_argument("--gravar", action="store_true", help="gravar no banco, separado por workspace")
+    sc.add_argument("--sem-meta", action="store_true")
+    sc.set_defaults(fn=cmd_scanner)
+    pr = sub.add_parser("prospect-receita", help="filtra a base aberta de CNPJ e importa os leads")
+    pr.add_argument("--workspace", default="binary")
+    pr.add_argument("--estabelecimentos", nargs="+", required=True)
+    pr.add_argument("--empresas", nargs="+", required=True)
+    pr.add_argument("--socios", nargs="+")
+    pr.add_argument("--referencia")
+    pr.set_defaults(fn=cmd_prospect_receita)
     s = sub.add_parser("serve")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8000)
