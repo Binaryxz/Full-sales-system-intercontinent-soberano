@@ -1,2 +1,4 @@
 # Deploy com Git (Flux Orbit): instala a API a partir de server/ (pyproject).
 ./server
+# Postgres embutido quando o Orbit não entrega um banco (homologação)
+pgserver==0.1.4; python_version < "3.13"
