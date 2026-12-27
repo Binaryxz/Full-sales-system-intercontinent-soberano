@@ -13,3 +13,5 @@ e2e-shots/
 
 # Painel compilado vai no repo para o Orbit (runtime Python sem Node)
 !web/dist/
+server/build/
+*.egg-info/
