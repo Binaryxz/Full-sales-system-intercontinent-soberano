@@ -378,3 +378,141 @@ class AuditEvent(Base):
     target: Mapped[str | None] = mapped_column(String(200))
     detail: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
     ip: Mapped[str | None] = mapped_column(String(64))
+
+
+# ---- radar de concorrentes ------------------------------------------------------------------------
+# Concorrentes "sugeridos" não são monitorados: só os "tracked" entram na coleta.
+COMPETITOR_STATUS = ("suggested", "tracked", "archived")
+SOURCE_KINDS = ("homepage", "pricing", "changelog", "blog", "docs", "careers", "reviews", "instagram", "news", "other")
+
+
+class Competitor(Base):
+    __tablename__ = "competitor"
+    __table_args__ = (UniqueConstraint("workspace_id", "name"),
+                      CheckConstraint("status IN ('suggested','tracked','archived')", name="competitor_status"))
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    website: Mapped[str | None] = mapped_column(String(500))
+    category: Mapped[str] = mapped_column(String(40), nullable=False)
+    products: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)   # produtos Binary com que compete
+    markets: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+    country: Mapped[str | None] = mapped_column(String(200))
+    instagram: Mapped[str | None] = mapped_column(String(300))
+    priority: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    pricing: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)      # tabela de preços levantada pelo time
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="suggested")
+    price_note: Mapped[str | None] = mapped_column(String(500))
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    sources: Mapped[list["CompetitorSource"]] = relationship(back_populates="competitor", cascade="all, delete-orphan",
+                                                             order_by="CompetitorSource.kind")
+
+
+class CompetitorSource(Base):
+    __tablename__ = "competitor_source"
+    __table_args__ = (UniqueConstraint("competitor_id", "url"),)
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    competitor_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("competitor.id", ondelete="CASCADE"),
+                                                     nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    url: Mapped[str] = mapped_column(String(1000), nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_status: Mapped[str | None] = mapped_column(String(40))
+    last_hash: Mapped[str | None] = mapped_column(String(64))
+    last_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    competitor: Mapped[Competitor] = relationship(back_populates="sources")
+
+
+class CompetitorSnapshot(Base):
+    __tablename__ = "competitor_snapshot"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    source_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("competitor_source.id", ondelete="CASCADE"),
+                                                 nullable=False, index=True)
+    fetched_at: Mapped[datetime] = _created()
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    content_hash: Mapped[str | None] = mapped_column(String(64))
+    text: Mapped[str | None] = mapped_column(Text)
+    changed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    added: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    removed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    diff: Mapped[str | None] = mapped_column(Text)
+    summary: Mapped[str | None] = mapped_column(Text)        # resumo por IA da mudança (só texto público)
+    error: Mapped[str | None] = mapped_column(String(500))
+
+
+class Capability(Base):
+    """Uma capacidade de mercado de um produto e o nosso nível nela (0 não tem … 3 referência; None = não avaliado)."""
+    __tablename__ = "capability"
+    __table_args__ = (UniqueConstraint("workspace_id", "key"),
+                      CheckConstraint("our_level BETWEEN 0 AND 3", name="capability_level"))
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    key: Mapped[str] = mapped_column(String(40), nullable=False)
+    product: Mapped[str] = mapped_column(String(20), nullable=False)
+    area: Mapped[str] = mapped_column(String(40), nullable=False)
+    label: Mapped[str] = mapped_column(String(200), nullable=False)
+    weight: Mapped[int] = mapped_column(Integer, nullable=False, default=2)      # 1 baixa … 3 crítica para vender
+    our_level: Mapped[int | None] = mapped_column(Integer)
+    our_evidence: Mapped[str | None] = mapped_column(Text)
+
+
+class CompetitorCapability(Base):
+    __tablename__ = "competitor_capability"
+    __table_args__ = (UniqueConstraint("competitor_id", "capability_key"),
+                      CheckConstraint("level BETWEEN 0 AND 3", name="competitor_capability_level"))
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    competitor_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("competitor.id", ondelete="CASCADE"),
+                                                     nullable=False, index=True)
+    capability_key: Mapped[str] = mapped_column(String(40), nullable=False)
+    level: Mapped[int] = mapped_column(Integer, nullable=False)
+    evidence: Mapped[str | None] = mapped_column(Text)
+    evidence_url: Mapped[str | None] = mapped_column(String(1000))
+    updated_at: Mapped[datetime] = _created()
+    updated_by: Mapped[str | None] = mapped_column(String(254))
+
+
+class CompetitorItem(Base):
+    """Publicação coletada de um concorrente: notícia (GDELT/RSS setorial) ou post do Instagram."""
+    __tablename__ = "competitor_item"
+    __table_args__ = (UniqueConstraint("competitor_id", "kind", "external_id"),
+                      Index("ix_competitor_item_ws_time", "workspace_id", "published_at"))
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    competitor_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("competitor.id", ondelete="CASCADE"),
+                                                     nullable=False, index=True)
+    source_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("competitor_source.id", ondelete="SET NULL"))
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)          # news | instagram
+    external_id: Mapped[str] = mapped_column(String(300), nullable=False)
+    title: Mapped[str | None] = mapped_column(Text)
+    url: Mapped[str | None] = mapped_column(String(1000))
+    outlet: Mapped[str | None] = mapped_column(String(200))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    metrics: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
+    fetched_at: Mapped[datetime] = _created()
+
+
+class CompetitorAnalysis(Base):
+    __tablename__ = "competitor_analysis"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    competitor_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("competitor.id", ondelete="CASCADE"),
+                                                     nullable=False, index=True)
+    created_at: Mapped[datetime] = _created()
+    created_by: Mapped[str] = mapped_column(String(254), nullable=False)
+    mode: Mapped[str] = mapped_column(String(12), nullable=False)          # off | dry_run | on
+    comparison: Mapped[dict] = mapped_column(JSONType, nullable=False)     # comparação determinística (dados)
+    narrative: Mapped[str | None] = mapped_column(Text)                    # texto da IA, só com base nos dados
+    model: Mapped[str | None] = mapped_column(String(120))
+
+
+class RadarRun(Base):
+    __tablename__ = "radar_run"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    started_at: Mapped[datetime] = _created()
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    stats: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)

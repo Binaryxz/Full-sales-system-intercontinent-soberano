@@ -33,6 +33,7 @@ PERMISSIONS: dict[str, frozenset[str]] = {
     "ai.read": frozenset({"admin", "director", "data_steward", "analyst"}),
     "ai.act": frozenset({"admin", "director"}),
     "ai.train": frozenset({"admin", "director", "data_steward"}),
+    "radar.write": frozenset({"admin", "director", "analyst"}),
 }
 
 

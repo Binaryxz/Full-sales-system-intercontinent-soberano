@@ -3,6 +3,7 @@
   bx migrate                         aplica as migrações (alembic upgrade head)
   bx seed                            workspaces Binary/Core, frentes, integrações em off, catálogo legado
   bx seed-demo                       workspace demo isolado com dados fictícios
+  bx radar-collect [--limit N]       coleta as páginas dos concorrentes monitorados (rodar 1x/dia)
   bx create-user EMAIL NOME --role ws=papel [...] [--superadmin]
                                      senha lida de BX_NEW_USER_PASSWORD ou digitada (nunca por argumento)
   bx import-catalog RAIZ_DOS_REPOS   regenera bx/catalog/seed/legacy_catalog.json a partir dos repos
@@ -113,6 +114,14 @@ def cmd_bootstrap(a):
     print("[bootstrap] ok", flush=True)
 
 
+def cmd_radar_collect(a):
+    """Uma passada do radar (para cron, se o agendador interno estiver desligado)."""
+    from bx.radar.scheduler import run_cycle
+    with _db() as db:
+        st = run_cycle(db, limit=a.limit)
+        print("outra instância já está coletando" if st is None else st)
+
+
 def cmd_serve(a):
     import uvicorn
     uvicorn.run("bx.api.app:app", host=a.host, port=a.port, proxy_headers=True)
@@ -124,6 +133,9 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("migrate").set_defaults(fn=cmd_migrate)
     sub.add_parser("seed").set_defaults(fn=cmd_seed)
     sub.add_parser("seed-demo").set_defaults(fn=cmd_seed_demo)
+    rc = sub.add_parser("radar-collect")
+    rc.add_argument("--limit", type=int, default=200)
+    rc.set_defaults(fn=cmd_radar_collect)
     u = sub.add_parser("create-user")
     u.add_argument("email")
     u.add_argument("name")

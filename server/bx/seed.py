@@ -28,7 +28,7 @@ NOTES = {("retail", "br"): "Priorizar parceiros/agências antes de escalar outbo
          ("retail", "de"): "Priorizar parceiros/agências antes de escalar outbound.",
          ("agro", "gb"): "CPR e tokenização não são mensagem de abertura padrão na Europa.",
          ("agro", "de"): "CPR e tokenização não são mensagem de abertura padrão na Europa."}
-INTEGRATIONS = ["chatwoot", "wati", "meta_whatsapp", "twenty", "instagram", "elevenlabs", "email", "anthropic", "polimata"]
+INTEGRATIONS = ["chatwoot", "wati", "meta_whatsapp", "twenty", "instagram", "elevenlabs", "email", "anthropic", "polimata", "radar_ai"]
 
 
 def _ws(db: Db, slug: str, name: str, demo: bool = False) -> Workspace:
@@ -98,7 +98,9 @@ def seed(db: Db) -> dict[str, Workspace]:
         if not db.scalar(select(Market).where(Market.workspace_id == binary.id, Market.code == code)):
             db.add(Market(workspace_id=binary.id, code=code, name=name, timezone=tz, languages=langs))
     n = load_catalog(db, {"binary": binary, "core": core})
-    audit(db, "system", "seed", detail={"catalog_items_new": n})
+    from bx.radar.seed import seed_radar
+    radar = seed_radar(db, binary)  # radar só no workspace Binary; a Core não recebe inteligência da Binary
+    audit(db, "system", "seed", detail={"catalog_items_new": n, "radar": radar})
     return {"binary": binary, "core": core}
 
 

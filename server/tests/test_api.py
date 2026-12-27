@@ -37,6 +37,7 @@ def app_client():
         create_user(db, "analista@binaryxz.com", "Analista", PW, {"binary": "analyst"})
         create_user(db, "leitor@binaryxz.com", "Leitor", PW, {"binary": "analyst"})
         create_user(db, "core@corebr.io", "Core", PW, {"core": "operator"})
+        create_user(db, "core2@corebr.io", "Core 2", PW, {"core": "director"})
         db.commit()
     from fastapi.testclient import TestClient
     from bx.api.app import create_app
@@ -234,3 +235,189 @@ def test_password_change_revokes_other_sessions(app_client):
     assert other.get("/api/me").status_code == 401      # outras sessões caem
     c.cookies.clear()
     assert c.post("/api/auth/login", json={"email": "core@corebr.io", "password": "nova-senha-forte-1"}).status_code == 200
+
+
+class FakeFetcher:
+    pages = {}
+
+    def get(self, url, headers=None):
+        from bx.radar.collector import FetchResult
+        if "gdeltproject" in url:
+            import json
+            return FetchResult(200, json.dumps({"articles": self.pages.get("gdelt", [])}), None, url)
+        t = self.pages.get(url)
+        return FetchResult(200, t, None, url) if t is not None else FetchResult(503, None, "HTTP 503", url)
+
+
+def test_radar_gaps_seeded_and_honest(app_client):
+    c = login(app_client, "leitor@binaryxz.com")
+    r = c.get("/api/w/binary/radar").json()
+    assert r["counts"]["tracked"] >= 60 and r["counts"]["suggested"] >= 40
+    names = {x["name"]: x for x in r["competitors"]}
+    for n in ("Idez", "Matera", "Hiperbanco", "Paytime", "Pagme", "Crie seu banco", "Mettabanking"):
+        assert names[n]["status"] == "tracked" and names[n]["priority"] is True, n
+    assert names["Hiperbanco"]["pricing"]["setup_brl"] == 78900
+    assert set(names["Significa"]["products"]) == {"fintech", "tech_ops"}
+    # Fintech OS: nosso nível não avaliado -> nada vira "vantagem"; aparece como a avaliar
+    f = c.get("/api/w/binary/radar?product=fintech").json()
+    assert f["gaps"] == [] and any(g["key"] == "fin_account" for g in f["unassessed"])
+    assert all(x["product"] == "fintech" for x in f["capabilities"])
+    assert all("fintech" in x["products"] for x in f["competitors"])
+    # AI OS tem níveis com evidência: lacunas reais aparecem, preço público (3) não
+    a = c.get("/api/w/binary/radar?product=ai").json()
+    keys = [g["key"] for g in a["gaps"]]
+    assert "ai_agents" in keys and "ai_price" not in keys
+    assert {"ai_onprem", "ai_eu"} <= {g["key"] for g in a["unassessed"]}
+    # sistema comercial: lacunas honestas
+    sp = [g["key"] for g in c.get("/api/w/binary/radar?product=sales_platform").json()["gaps"]]
+    assert "sp_send_email" in sp and "sp_experiments" not in sp and "sp_governance" not in sp
+    # Core não enxerga o radar da Binary
+    assert login(app_client, "core2@corebr.io").get("/api/w/core/radar").json()["competitors"] == []
+
+
+def test_radar_monitoring_flow(app_client):
+    import bx.api.radar as radar
+    radar._fetcher_factory = FakeFetcher
+    radar._sleep = lambda s: None
+    FakeFetcher.pages = {}
+    try:
+        c = login(app_client, "leitor@binaryxz.com")
+        bad = c.post("/api/w/binary/radar/competitors", json={"name": "Interno", "website": "http://127.0.0.1/"}, headers=H)
+        assert bad.status_code == 422
+        r = c.post("/api/w/binary/radar/competitors", json={"name": "Rival BR", "website": "https://rival.example.com/",
+                                                            "status": "suggested", "products": ["retail"]}, headers=H)
+        assert r.status_code == 201, r.text
+        cid = r.json()["id"]
+        assert c.post(f"/api/w/binary/radar/competitors/{cid}/check", headers=H).status_code == 409  # sugerido não coleta
+        assert c.patch(f"/api/w/binary/radar/competitors/{cid}", json={"status": "tracked"}, headers=H).status_code == 200
+        src = c.post(f"/api/w/binary/radar/competitors/{cid}/sources",
+                     json={"kind": "pricing", "url": "https://rival.example.com/precos"}, headers=H)
+        assert src.status_code == 201
+        FakeFetcher.pages = {"https://rival.example.com/": "Rival\nCRM com WhatsApp",
+                             "https://rival.example.com/precos": "Pro R$ 199"}
+        res = c.post(f"/api/w/binary/radar/competitors/{cid}/check", headers=H).json()["results"]
+        assert sorted(x["status"] for x in res) == ["first", "first", "unchanged"]  # site, preços, notícias
+        FakeFetcher.pages["https://rival.example.com/precos"] = "Pro R$ 249\nNovo: agente de voz"
+        res = c.post(f"/api/w/binary/radar/competitors/{cid}/check", headers=H).json()["results"]
+        assert sorted(x["status"] for x in res) == ["changed", "unchanged", "unchanged"]
+        feed = c.get("/api/w/binary/radar/feed?kind=site").json()["items"]
+        assert feed[0]["competitor"] == "Rival BR" and "+Novo: agente de voz" in feed[0]["diff"]
+        # nível do concorrente: analista pode, com evidência
+        put = c.put(f"/api/w/binary/radar/competitors/{cid}/capabilities/ret_pos",
+                    json={"level": 2, "evidence": "Página de preços cita agente de voz"}, headers=H)
+        assert put.status_code == 200
+        gap = next(g for g in c.get("/api/w/binary/radar?product=retail").json()["unassessed"] if g["key"] == "ret_pos")
+        assert any(a["competitor"] == "Rival BR" for a in gap["ahead"])
+        # nosso nível: analista não pode se autopromover
+        assert c.put("/api/w/binary/radar/capabilities/ret_pos", json={"our_level": 3, "our_evidence": "confia"},
+                     headers=H).status_code == 403
+        d = login(app_client, "diretor@binaryxz.com")
+        assert d.put("/api/w/binary/radar/capabilities/ret_pos", json={"our_level": 1, "our_evidence": "PDV em piloto"},
+                     headers=H).status_code == 200
+        g = next(g for g in d.get("/api/w/binary/radar?product=retail").json()["gaps"] if g["key"] == "ret_pos")
+        assert g["gap"] == 2 and g["ahead"][0]["level"] == 3 and any(a["competitor"] == "Rival BR" for a in g["ahead"])
+        c = login(app_client, "leitor@binaryxz.com")
+        # isolamento: outro workspace não acessa o concorrente
+        core = login(app_client, "core2@corebr.io")
+        assert core.post(f"/api/w/core/radar/competitors/{cid}/check", headers=H).status_code in (403, 404)
+        assert core.get(f"/api/w/binary/radar").status_code == 404
+        # IA do radar: off -> sem resumo; dry_run -> registra sem chamar; on -> chama
+        calls = []
+        radar._summarizer_factory = lambda: (lambda n, k, p, diff: calls.append(n) or "Subiu o preço do Pro.")
+        d = login(app_client, "diretor@binaryxz.com")
+        FakeFetcher.pages["https://rival.example.com/precos"] = "Pro R$ 299"
+        d.post(f"/api/w/binary/radar/competitors/{cid}/check", headers=H)
+        assert d.get("/api/w/binary/radar/feed?kind=site").json()["items"][0]["summary"] is None and calls == []
+        d.patch("/api/w/binary/integrations/radar_ai", json={"mode": "dry_run", "reason": "homologação"}, headers=H)
+        FakeFetcher.pages["https://rival.example.com/precos"] = "Pro R$ 349"
+        d.post(f"/api/w/binary/radar/competitors/{cid}/check", headers=H)
+        assert d.get("/api/w/binary/radar/feed?kind=site").json()["items"][0]["summary"].startswith("[dry_run]") and calls == []
+        d.patch("/api/w/binary/integrations/radar_ai", json={"mode": "on", "reason": "liberado"}, headers=H)
+        FakeFetcher.pages["https://rival.example.com/precos"] = "Pro R$ 399"
+        d.post(f"/api/w/binary/radar/competitors/{cid}/check", headers=H)
+        it = d.get("/api/w/binary/radar/feed?kind=site").json()["items"][0]
+        assert it["summary"] == "Subiu o preço do Pro." and calls == ["Rival BR"]
+        d.patch("/api/w/binary/integrations/radar_ai", json={"mode": "off", "reason": "fim do teste"}, headers=H)
+        d = login(app_client, "diretor@binaryxz.com")
+        audit = d.get("/api/w/binary/audit").json()
+        acts = [e["action"] for e in audit.get("items", audit if isinstance(audit, list) else [])]
+        assert "radar.check" in acts and "radar.capability.set" in acts
+    finally:
+        radar._fetcher_factory = None
+        radar._summarizer_factory = None
+        radar._sleep = None
+
+
+def test_radar_register_monitor_analyze_and_remove(app_client):
+    import bx.api.radar as radar
+    radar._fetcher_factory, radar._sleep = FakeFetcher, (lambda s: None)
+    try:
+        c = login(app_client, "leitor@binaryxz.com")
+        assert c.post("/api/w/binary/radar/competitors", json={"name": "Novo Rival", "instagram": "https://x.com/a"},
+                      headers=H).status_code == 422
+        r = c.post("/api/w/binary/radar/competitors", json={"name": "Novo Rival", "website": "https://novo.example.com/",
+                                                            "instagram": "@novorival", "products": ["fintech"]}, headers=H)
+        assert r.status_code == 201, r.text
+        cid = r.json()["id"]
+        kinds = sorted(s["kind"] for s in r.json()["sources"])
+        assert kinds == ["homepage", "instagram", "news"]
+        FakeFetcher.pages = {"https://novo.example.com/": "Novo Rival\nConta PJ grátis",
+                             "gdelt": [{"url": "https://jornal.example/a", "title": "Novo Rival capta R$ 50 mi",
+                                        "domain": "jornal.example", "seendate": "20261227T120000Z", "language": "Portuguese"}]}
+        res = {x["status"] for x in c.post(f"/api/w/binary/radar/competitors/{cid}/check", headers=H).json()["results"]}
+        assert "changed" in res and "error" in res  # notícia nova; Instagram sem configuração = erro explícito
+        news = c.get(f"/api/w/binary/radar/feed?kind=news&competitor={cid}").json()["items"]
+        assert news[0]["title"] == "Novo Rival capta R$ 50 mi" and news[0]["outlet"] == "jornal.example"
+        # repetir não duplica
+        c.post(f"/api/w/binary/radar/competitors/{cid}/check", headers=H)
+        assert len(c.get(f"/api/w/binary/radar/feed?kind=news&competitor={cid}").json()["items"]) == 1
+        st = c.get("/api/w/binary/radar/status").json()
+        assert st["instagram_configured"] is False and st["cadence_minutes"]["news"] == 30
+        # análise: off -> só comparação de dados
+        d = login(app_client, "diretor@binaryxz.com")
+        ov = d.get("/api/w/binary/radar").json()
+        me = ov["self"]
+        assert me["name"] == "Binary XZ" and all(x["name"] != "Binary XZ" for x in ov["competitors"])
+        d.patch(f"/api/w/binary/radar/competitors/{me['id']}", json={"pricing": {"setup_brl": 30000}}, headers=H)
+        d.patch(f"/api/w/binary/radar/competitors/{cid}", json={"pricing": {"setup_brl": 20000}}, headers=H)
+        a = d.post(f"/api/w/binary/radar/competitors/{cid}/analysis", headers=H).json()
+        assert a["mode"] == "off" and a["narrative"] is None
+        setup = next(p for p in a["comparison"]["pricing"] if p["item"] == "setup_brl")
+        assert setup["verdict"] == "Binary pior"
+        assert any(p["key"] == "fin_account" and p["verdict"] == "sem dado" for p in a["comparison"]["product"])
+        assert a["comparison"]["recent"][0]["title"] == "Novo Rival capta R$ 50 mi"
+        assert "gb" in a["comparison"]["markets"]["binary_active"]
+        # on -> narrativa da IA, só com os dados enviados
+        sent = {}
+        radar._analyst_factory = lambda sc: ((lambda system, user: sent.update(u=user) or "1. Resumo: setup mais caro."), "on")
+        a = d.post(f"/api/w/binary/radar/competitors/{cid}/analysis", headers=H).json()
+        assert a["narrative"].startswith("1. Resumo") and "Novo Rival capta" in sent["u"]
+        det = d.get(f"/api/w/binary/radar/competitors/{cid}").json()
+        assert det["analysis"]["id"] == a["id"] and any(f["type"] == "news" for f in det["feed"])
+        # remover = arquivar; Binary não pode ser removida
+        assert d.delete(f"/api/w/binary/radar/competitors/{me['id']}", headers=H).status_code == 409
+        assert d.delete(f"/api/w/binary/radar/competitors/{cid}", headers=H).json()["status"] == "archived"
+        det = d.get(f"/api/w/binary/radar/competitors/{cid}").json()
+        assert det["status"] == "archived" and not any(s["active"] for s in det["sources"])
+        assert c.post(f"/api/w/binary/radar/competitors/{cid}/check", headers=H).status_code == 409
+        # cadastrar de novo um removido reativa (mesmo id, histórico mantido)
+        again = d.post("/api/w/binary/radar/competitors", json={"name": "novo rival", "products": ["fintech"]}, headers=H)
+        assert again.status_code in (200, 201) and again.json()["id"] == cid and again.json()["status"] == "tracked"
+        assert any(s["active"] for s in d.get(f"/api/w/binary/radar/competitors/{cid}").json()["sources"])
+        d.delete(f"/api/w/binary/radar/competitors/{cid}", headers=H)
+    finally:
+        radar._fetcher_factory = radar._analyst_factory = radar._sleep = None
+
+
+def test_radar_scheduler_single_instance(app_client):
+    from bx.db.session import factory
+    from bx.radar import scheduler
+    from sqlalchemy import text
+    with factory()() as other, factory()() as db:
+        lock = other.connection()
+        assert lock.execute(text("select pg_try_advisory_lock(:k)"), {"k": scheduler.LOCK_KEY}).scalar()
+        assert scheduler.run_cycle(db, fetcher=FakeFetcher(), limit=0) is None   # outra instância segura o lock
+        lock.execute(text("select pg_advisory_unlock(:k)"), {"k": scheduler.LOCK_KEY})
+        other.commit()
+        st = scheduler.run_cycle(db, fetcher=FakeFetcher(), limit=0)
+        assert st is not None and st["sources"] == 0

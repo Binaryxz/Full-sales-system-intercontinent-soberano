@@ -1,0 +1,1323 @@
+[
+ {
+  "name": "Aarin Tech-fin",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "http://aarin.com.br",
+  "category": "baas"
+ },
+ {
+  "name": "Altar.io",
+  "products": [
+   "fintech",
+   "tech_ops"
+  ],
+  "markets": [
+   "gb",
+   "pt"
+  ],
+  "pricing": {},
+  "notes": [],
+  "origin": [
+   "planilha Competitors Europe (Fintech OS + Tech Operations)"
+  ],
+  "website": "https://altar.io",
+  "country": "Portugal (Lisboa) + Reino Unido (Londres)",
+  "instagram": "https://www.instagram.com/altar_io/",
+  "category": "software_house"
+ },
+ {
+  "name": "Appmax",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {
+   "taxa_cartao": "3,49% - 4,99%",
+   "taxa_pix": 0.0099,
+   "taxa_boleto": 3.49
+  },
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 16/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://appmax.com.br/taxas",
+  "category": "payments"
+ },
+ {
+  "name": "ASAAS",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {
+   "taxa_pix": 0.99,
+   "taxa_boleto": 1.79,
+   "ted": 5.0,
+   "setup_brl": 0.0,
+   "mensalidade_brl": 2000,
+   "abertura_pf": 3.9,
+   "abertura_pj": 3.9,
+   "conta_ativa": 0.0,
+   "pagamento_contas": 1.5
+  },
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "category": "baas"
+ },
+ {
+  "name": "Atlas",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {
+   "cartao": 1,
+   "taxa_pix": 0.5,
+   "abertura_pj": 1,
+   "conta_ativa": 1
+  },
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 16/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://atlasfx.com.br/",
+  "category": "baas"
+ },
+ {
+  "name": "Baasik",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://baasik.com.br/",
+  "category": "baas"
+ },
+ {
+  "name": "Banco Money Plus",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {
+   "taxa_pix": 0.3,
+   "taxa_boleto": 2,
+   "ted": 1.5,
+   "setup_brl": 5000,
+   "mensalidade_brl": 5000,
+   "abertura_pf": 0.0,
+   "abertura_pj": 0.0,
+   "escrow": 199,
+   "conta_ativa": 0.0,
+   "pagamento_contas": 0.0
+  },
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://moneyp.com.br/",
+  "category": "baas"
+ },
+ {
+  "name": "Banco Rendimento",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {
+   "taxa_pix": 0.3,
+   "taxa_boleto": 0.75,
+   "ted": 0.7,
+   "setup_brl": 30000,
+   "mensalidade_brl": 5000,
+   "escrow": 1000,
+   "pagamento_contas": 0.2
+  },
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://www.rendimento.com.br/para-sua-empresa/digital-cash-baas/",
+  "category": "baas"
+ },
+ {
+  "name": "BankFactory",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://www.bankfactory.com.br/",
+  "category": "baas"
+ },
+ {
+  "name": "Bankly",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://www.bankly.com.br/",
+  "category": "baas"
+ },
+ {
+  "name": "Blindpay",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://blindpay.com/",
+  "category": "baas"
+ },
+ {
+  "name": "Boss4u",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [],
+  "origin": [
+   "planilha Indirect — Fintech Build"
+  ],
+  "website": "https://boss4u.com.br/",
+  "category": "baas"
+ },
+ {
+  "name": "Cappta",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://www.cappta.com.br/#stack-payments",
+  "category": "baas"
+ },
+ {
+  "name": "CashWay",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "http://cashway.io",
+  "category": "baas"
+ },
+ {
+  "name": "Celcoin",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://www.celcoin.com.br/",
+  "category": "baas"
+ },
+ {
+  "name": "CEO Pag",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [],
+  "origin": [
+   "planilha Indirect — Fintech Build"
+  ],
+  "website": "https://ceopag.com.br/",
+  "category": "baas"
+ },
+ {
+  "name": "Crie seu banco",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Concorrente direto (lista prioritária do time)"
+  ],
+  "origin": [
+   "lista prioritária do time"
+  ],
+  "category": "baas",
+  "priority": true
+ },
+ {
+  "name": "Destravaai",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://www.destrava.ai/",
+  "category": "baas"
+ },
+ {
+  "name": "Dimensa",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Fintech Build",
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://dimensa.com/",
+  "category": "baas"
+ },
+ {
+  "name": "Dock",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://dock.tech/",
+  "category": "baas"
+ },
+ {
+  "name": "Etherbank",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {
+   "setup_brl": 60000,
+   "mensalidade_brl": 3500
+  },
+  "notes": [],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "category": "baas"
+ },
+ {
+  "name": "Evostack",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 16/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://www.evostack.com.br/",
+  "category": "baas"
+ },
+ {
+  "name": "FintechOS",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "gb",
+   "ro"
+  ],
+  "pricing": {},
+  "notes": [
+   "Nome quase idêntico ao Binary Fintech OS"
+  ],
+  "origin": [
+   "planilha Competitors Europe (Fintech OS + Tech Operations)"
+  ],
+  "website": "https://fintechos.com",
+  "country": "Romênia / Reino Unido (Bucareste, Londres)",
+  "instagram": "https://www.instagram.com/inside.fintechos/",
+  "category": "fintech_platform"
+ },
+ {
+  "name": "FitBank",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "http://fitbank.com.br",
+  "category": "baas"
+ },
+ {
+  "name": "GoodCore Software",
+  "products": [
+   "tech_ops"
+  ],
+  "markets": [
+   "gb"
+  ],
+  "pricing": {},
+  "notes": [],
+  "origin": [
+   "planilha Competitors Europe (Fintech OS + Tech Operations)"
+  ],
+  "website": "https://www.goodcore.co.uk",
+  "country": "Reino Unido (Londres)",
+  "instagram": "https://www.instagram.com/goodcoresoftware/",
+  "category": "software_house"
+ },
+ {
+  "name": "Grafeno",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://grafeno.digital/",
+  "category": "baas"
+ },
+ {
+  "name": "Griffin",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "gb"
+  ],
+  "pricing": {},
+  "notes": [],
+  "origin": [
+   "planilha Competitors Europe (Fintech OS + Tech Operations)"
+  ],
+  "website": "https://griffin.com",
+  "country": "Reino Unido (Londres)",
+  "category": "fintech_platform"
+ },
+ {
+  "name": "Hiperbanco",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {
+   "cartao": 0.99,
+   "taxa_pix": 0.5,
+   "setup_brl": 78900,
+   "mensalidade_brl": 3500,
+   "abertura_pf": 3.99,
+   "abertura_pj": 25,
+   "conta_ativa": 0.99
+  },
+  "notes": [
+   "Concorrente direto (lista prioritária do time)",
+   "Status comercial na planilha: Solicidado contato 16/11"
+  ],
+  "origin": [
+   "planilha Indirect — Fintech Build",
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "category": "baas",
+  "website": "http://www.hiperbanco.com.br",
+  "priority": true
+ },
+ {
+  "name": "Hub FinTech",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "http://hubfintech.com.br",
+  "category": "baas"
+ },
+ {
+  "name": "Idez",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {
+   "abertura_pf": 5,
+   "abertura_pj": 5
+  },
+  "notes": [
+   "Concorrente direto (lista prioritária do time)",
+   "Status comercial na planilha: Solicidado contato 16/11"
+  ],
+  "origin": [
+   "planilha Indirect — Fintech Build",
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://www.idez.com.br/",
+  "category": "baas",
+  "priority": true
+ },
+ {
+  "name": "Imaginary Cloud",
+  "products": [
+   "tech_ops"
+  ],
+  "markets": [
+   "gb",
+   "pt"
+  ],
+  "pricing": {},
+  "notes": [],
+  "origin": [
+   "planilha Competitors Europe (Fintech OS + Tech Operations)"
+  ],
+  "country": "Portugal (Lisboa) + Reino Unido (Londres)",
+  "instagram": "https://www.instagram.com/imaginary_cloud/",
+  "category": "software_house"
+ },
+ {
+  "name": "Lia",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 16/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://www.lia.com.br/#repasse",
+  "category": "payments"
+ },
+ {
+  "name": "Lumx",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "category": "baas"
+ },
+ {
+  "name": "Make Your bank",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {
+   "mensalidade_brl": 31983
+  },
+  "notes": [],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "category": "baas"
+ },
+ {
+  "name": "Matera",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Concorrente direto (lista prioritária do time)"
+  ],
+  "origin": [
+   "lista prioritária do time"
+  ],
+  "website": "https://www.matera.com",
+  "category": "baas",
+  "priority": true
+ },
+ {
+  "name": "Mettabanking",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {
+   "setup_brl": 60000.0,
+   "mensalidade_brl": 2500
+  },
+  "notes": [
+   "Concorrente direto (lista prioritária do time)",
+   "Status comercial na planilha: Solicidado contato 16/11",
+   "Também listado como Meta Banking",
+   "Citado pelo time como 'meta pay'"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel",
+   "planilha Indirect — Fintech Build"
+  ],
+  "website": "https://mettabanking.com.br/",
+  "category": "baas",
+  "country": null,
+  "instagram": null,
+  "priority": true
+ },
+ {
+  "name": "Modal as a Service",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://www.instagram.com/modalasaservice/",
+  "category": "baas"
+ },
+ {
+  "name": "Nimble AppGenie",
+  "products": [
+   "fintech",
+   "tech_ops"
+  ],
+  "markets": [
+   "gb"
+  ],
+  "pricing": {},
+  "notes": [],
+  "origin": [
+   "planilha Competitors Europe (Fintech OS + Tech Operations)"
+  ],
+  "website": "https://www.nimbleappgenie.com",
+  "country": "Reino Unido (Londres)",
+  "instagram": "https://www.instagram.com/nimbleappgenie/",
+  "category": "software_house"
+ },
+ {
+  "name": "Noxpay",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {
+   "taxa_pix": 0.018,
+   "taxa_boleto": 0.018,
+   "ted": 0.018
+  },
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 16/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://noxpay.io/",
+  "category": "payments"
+ },
+ {
+  "name": "Oruserv",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "http://www.oruserv.com.br",
+  "category": "baas"
+ },
+ {
+  "name": "Paag",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 16/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://paag.com.br/",
+  "category": "baas"
+ },
+ {
+  "name": "Paggx",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {
+   "taxa_cartao": 0.0399,
+   "taxa_pix": 0.011,
+   "taxa_boleto": 1.9
+  },
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://paggx.com.br/planos-e-taxas/",
+  "category": "payments"
+ },
+ {
+  "name": "Pagme",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Concorrente direto (lista prioritária do time)"
+  ],
+  "origin": [
+   "lista prioritária do time"
+  ],
+  "category": "baas",
+  "priority": true
+ },
+ {
+  "name": "PayShopX",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://www.payshopx.com.br",
+  "category": "baas"
+ },
+ {
+  "name": "Paytime",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {
+   "setup_brl": 29650.0
+  },
+  "notes": [
+   "Concorrente direto (lista prioritária do time)",
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Fintech Build",
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://www.paytime.com.br/",
+  "category": "baas",
+  "priority": true
+ },
+ {
+  "name": "Phi",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "http://somosphi.com",
+  "category": "baas"
+ },
+ {
+  "name": "Pixelmatters",
+  "products": [
+   "tech_ops"
+  ],
+  "markets": [
+   "pt"
+  ],
+  "pricing": {},
+  "notes": [],
+  "origin": [
+   "planilha Competitors Europe (Fintech OS + Tech Operations)"
+  ],
+  "website": "https://www.pixelmatters.com",
+  "country": "Portugal (Porto)",
+  "instagram": "https://www.instagram.com/pixelmatters/",
+  "category": "software_house"
+ },
+ {
+  "name": "Pomelo",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 16/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://pomelo.la/br/",
+  "category": "cards"
+ },
+ {
+  "name": "Qesh",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "http://qesh.ai",
+  "category": "baas"
+ },
+ {
+  "name": "QGX Pagamentos",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "http://qgx.digital",
+  "category": "baas"
+ },
+ {
+  "name": "QI Tech",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {
+   "taxa_pix": 0.3,
+   "taxa_boleto": 1.3,
+   "ted": 1.5,
+   "setup_brl": 20000,
+   "mensalidade_brl": 15000,
+   "abertura_pf": 2,
+   "abertura_pj": 5
+  },
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11",
+   "Também listado como QITech"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://qitech.com.br/",
+  "category": "baas",
+  "country": null,
+  "instagram": null
+ },
+ {
+  "name": "Quanto",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "http://contaquanto.com.br",
+  "category": "baas"
+ },
+ {
+  "name": "SDK.finance",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "gb",
+   "lt"
+  ],
+  "pricing": {},
+  "notes": [],
+  "origin": [
+   "planilha Competitors Europe (Fintech OS + Tech Operations)"
+  ],
+  "website": "https://sdk.finance",
+  "country": "Reino Unido / Lituânia (Londres, Vilnius)",
+  "category": "fintech_platform"
+ },
+ {
+  "name": "Seegno",
+  "products": [
+   "tech_ops"
+  ],
+  "markets": [
+   "pt"
+  ],
+  "pricing": {},
+  "notes": [],
+  "origin": [
+   "planilha Competitors Europe (Fintech OS + Tech Operations)"
+  ],
+  "website": "https://seegno.com",
+  "country": "Portugal (Braga)",
+  "instagram": "https://www.instagram.com/seegnolabs/",
+  "category": "software_house"
+ },
+ {
+  "name": "Significa",
+  "products": [
+   "fintech",
+   "tech_ops"
+  ],
+  "markets": [
+   "gb",
+   "es",
+   "pt"
+  ],
+  "pricing": {},
+  "notes": [],
+  "origin": [
+   "planilha Competitors Europe (Fintech OS + Tech Operations)"
+  ],
+  "website": "https://significa.co/",
+  "country": "Reino Unido / Espanha (Londres, Madrid)",
+  "category": "fintech_platform",
+  "instagram": "https://www.instagram.com/significadotco/"
+ },
+ {
+  "name": "StarkInfra",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://starkinfra.com/br",
+  "category": "baas"
+ },
+ {
+  "name": "Studio Graphene",
+  "products": [
+   "fintech",
+   "tech_ops"
+  ],
+  "markets": [
+   "gb",
+   "pt"
+  ],
+  "pricing": {},
+  "notes": [],
+  "origin": [
+   "planilha Competitors Europe (Fintech OS + Tech Operations)"
+  ],
+  "website": "https://www.studiographene.com",
+  "country": "Reino Unido (Londres) + Portugal (Lisboa)",
+  "instagram": "https://www.instagram.com/studiographene/",
+  "category": "software_house"
+ },
+ {
+  "name": "Swan",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "gb",
+   "fr"
+  ],
+  "pricing": {},
+  "notes": [],
+  "origin": [
+   "planilha Competitors Europe (Fintech OS + Tech Operations)"
+  ],
+  "website": "https://www.swan.io",
+  "country": "França (Paris), expandindo para o Reino Unido",
+  "category": "fintech_platform"
+ },
+ {
+  "name": "Swap",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://www.swap.financial/",
+  "category": "baas"
+ },
+ {
+  "name": "Tech Alchemy",
+  "products": [
+   "tech_ops"
+  ],
+  "markets": [
+   "gb"
+  ],
+  "pricing": {},
+  "notes": [],
+  "origin": [
+   "planilha Competitors Europe (Fintech OS + Tech Operations)"
+  ],
+  "website": "https://techalchemy.com",
+  "country": "Reino Unido (Londres)",
+  "instagram": "https://www.instagram.com/techalchemy/",
+  "category": "software_house"
+ },
+ {
+  "name": "TechRivo",
+  "products": [
+   "tech_ops"
+  ],
+  "markets": [
+   "pt"
+  ],
+  "pricing": {},
+  "notes": [],
+  "origin": [
+   "planilha Competitors Europe (Fintech OS + Tech Operations)"
+  ],
+  "website": "https://www.techrivo.com",
+  "country": "Portugal (Lisboa)",
+  "instagram": "https://www.instagram.com/techrivo/",
+  "category": "software_house"
+ },
+ {
+  "name": "Tivit",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://tivit.com/tivit-techfin/",
+  "category": "payments"
+ },
+ {
+  "name": "Trio",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://trio.com.br",
+  "category": "baas"
+ },
+ {
+  "name": "U4C",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://www.u4c.com.br/",
+  "category": "baas"
+ },
+ {
+  "name": "Villela Bank",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {
+   "taxa_pix": 0.18,
+   "taxa_boleto": 2.66,
+   "ted": 0.66,
+   "setup_brl": 60000.0
+  },
+  "notes": [
+   "Também listado como Vilelabank"
+  ],
+  "origin": [
+   "planilha Indirect — Fintech Build",
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://portal.bancovillela.com/auth/login",
+  "category": "baas",
+  "country": null,
+  "instagram": null
+ },
+ {
+  "name": "Weavr",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "gb"
+  ],
+  "pricing": {},
+  "notes": [],
+  "origin": [
+   "planilha Competitors Europe (Fintech OS + Tech Operations)"
+  ],
+  "website": "https://www.weavr.io",
+  "country": "Reino Unido (Londres)",
+  "category": "fintech_platform"
+ },
+ {
+  "name": "Win BaaS Bank as a Service",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "http://www.winbaas.com.br",
+  "category": "baas"
+ },
+ {
+  "name": "Zoop",
+  "products": [
+   "fintech"
+  ],
+  "markets": [
+   "br"
+  ],
+  "pricing": {},
+  "notes": [
+   "Status comercial na planilha: Solicidado contato 15/11"
+  ],
+  "origin": [
+   "planilha Indirect — Marketshare Channel"
+  ],
+  "website": "https://www.zoop.com.br/",
+  "category": "baas"
+ }
+]

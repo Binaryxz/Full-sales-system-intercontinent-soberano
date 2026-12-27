@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from bx.api.ai import router as ai_router
+from bx.api.radar import router as radar_router
 from bx.api.deps import Scope, scoped
 from bx.api.routes import router
 from bx.auth.core import audit
@@ -39,6 +40,13 @@ def create_app() -> FastAPI:
 
     app.include_router(router)
     app.include_router(ai_router)
+    app.include_router(radar_router)
+    if s.radar_scheduler:
+        @app.on_event("startup")
+        def _radar_scheduler() -> None:
+            from bx.db.session import factory
+            from bx.radar.scheduler import start_background
+            start_background(factory, s.radar_tick_seconds)
 
     @app.post("/api/w/{ws_slug}/plays/{name}/run")
     def run(name: str, sc: Scope = Depends(scoped("plays.run"))) -> dict:

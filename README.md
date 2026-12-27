@@ -33,3 +33,7 @@ E2E_DIRECTOR_PW=… E2E_ANALYST_PW=… node web/e2e/smoke.cjs                   
 
 `BX_POLIMATA_URL` aponta para o MCP; o token vem do cofre em `BX_POLIMATA_TOKEN`. Leituras são livres; ações
 (criar/rodar/treinar/aprovar) exigem a integração fora de `off`, sem kill switch, com papel adequado, e são auditadas.
+
+## Radar de concorrentes
+
+Monitoramento de site, notícias e Instagram dos concorrentes por produto, "onde estamos pior" e análise comparativa. Ver [docs/radar.md](docs/radar.md).

@@ -17,6 +17,7 @@ const P: Record<string, string> = {
   more: "M4 7h16M4 12h16M4 17h16",
   refresh: "M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5",
   check: "M5 12.5l4.5 4.5L19 7.5",
+  radar: "M12 12l6.5-6.5M12 21a9 9 0 1 1 9-9M12 17a5 5 0 1 1 5-5M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z",
 };
 
 export type IconName = keyof typeof P;

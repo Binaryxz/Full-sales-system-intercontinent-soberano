@@ -123,6 +123,30 @@ def _catalog(ctx, log):
     return f"{sum(n for _, n in rows)} modelos importados aguardando aprovação"
 
 
+def _radar(ctx, log):
+    """Resumo do radar nas últimas 24 h (a coleta em si é do agendador; aqui é só leitura)."""
+    from bx.db.models import Competitor, CompetitorItem, CompetitorSnapshot, CompetitorSource
+    db, ws = ctx["db"], ctx["ws"]
+    since = datetime.now(timezone.utc) - timedelta(hours=24)
+    tracked = db.scalar(select(func.count()).select_from(Competitor).where(Competitor.workspace_id == ws.id,
+                                                                           Competitor.status == "tracked")) or 0
+    if not tracked:
+        return Skip("nenhum concorrente monitorado")
+    items = db.execute(select(CompetitorItem.kind, func.count()).where(
+        CompetitorItem.workspace_id == ws.id, CompetitorItem.fetched_at >= since, CompetitorItem.kind != "ig_profile")
+        .group_by(CompetitorItem.kind)).all()
+    changes = db.scalar(select(func.count()).select_from(CompetitorSnapshot).where(
+        CompetitorSnapshot.workspace_id == ws.id, CompetitorSnapshot.changed.is_(True), CompetitorSnapshot.fetched_at >= since)) or 0
+    stale = db.scalar(select(func.count()).select_from(CompetitorSource).join(Competitor).where(
+        CompetitorSource.workspace_id == ws.id, CompetitorSource.active.is_(True), Competitor.status == "tracked",
+        (CompetitorSource.last_checked_at.is_(None)) | (CompetitorSource.last_checked_at < since))) or 0
+    for k, n in items:
+        log(f"{k}: {n} novos")
+    if stale:
+        log(f"{stale} fontes sem coleta há mais de 24 h (agendador ligado? BX_RADAR_SCHEDULER)")
+    return f"{tracked} concorrentes; {changes} mudanças de site e {sum(n for _, n in items)} publicações em 24 h"
+
+
 DAILY_READ = PlayDefinition("rotina_diaria", [
     Step("Ingestão Chatwoot/Wati", _ingest),
     Step("Pendências de resposta", _pending),
@@ -130,6 +154,7 @@ DAILY_READ = PlayDefinition("rotina_diaria", [
     Step("Kill switches", _kills),
     Step("Guardrails de experimentos", _experiments),
     Step("Modelos pendentes de aprovação", _catalog),
+    Step("Radar de concorrentes", _radar),
 ], snapshot=_snapshot)
 
 PLAYS = {DAILY_READ.name: DAILY_READ}

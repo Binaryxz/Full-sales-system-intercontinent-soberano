@@ -23,6 +23,20 @@ class Settings(BaseSettings):
     # O token vem de secret (BX_POLIMATA_TOKEN) ou é injetado pelo proxy de saída; nunca vai para o banco.
     polimata_url: str | None = None
     polimata_token: SecretStr | None = None
+    # IA do radar (API compatível com OpenAI do Binary AI OS). A chave vem só de variável de ambiente/cofre.
+    radar_ai_url: str = "https://binaryplat.app.runonflux.io/v1"
+    radar_ai_key: SecretStr | None = None
+    radar_ai_model: str = "binary-abliterated-flash"
+    # Agendador do radar dentro da API (uma instância por vez, por advisory lock no Postgres).
+    radar_scheduler: bool = False
+    radar_tick_seconds: int = 60
+    # Instagram via Graph API (Business Discovery): conta Instagram Business da Binary + token Meta.
+    radar_ig_user_id: str | None = None
+    meta_token: SecretStr | None = None
+    graph_url: str = "https://graph.facebook.com/v21.0"
+    # Notícias: GDELT (aberto, 1 req/5 s) + feeds RSS setoriais filtrados pelo nome do concorrente.
+    radar_gdelt_url: str = "https://api.gdeltproject.org/api/v2/doc/doc"
+    radar_news_feeds: str = ("https://finsidersbrasil.com.br/feed/,https://agfeed.com.br/feed/")
 
 
 def _normalize_db_url(url: str) -> str:
