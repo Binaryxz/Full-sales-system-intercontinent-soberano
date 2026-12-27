@@ -28,7 +28,7 @@ NOTES = {("retail", "br"): "Priorizar parceiros/agências antes de escalar outbo
          ("retail", "de"): "Priorizar parceiros/agências antes de escalar outbound.",
          ("agro", "gb"): "CPR e tokenização não são mensagem de abertura padrão na Europa.",
          ("agro", "de"): "CPR e tokenização não são mensagem de abertura padrão na Europa."}
-INTEGRATIONS = ["chatwoot", "wati", "meta_whatsapp", "twenty", "instagram", "elevenlabs", "email", "anthropic", "polimata", "radar_ai"]
+INTEGRATIONS = ["chatwoot", "wati", "meta_whatsapp", "twenty", "instagram", "elevenlabs", "email", "anthropic", "polimata", "radar_ai", "social"]
 
 
 def _ws(db: Db, slug: str, name: str, demo: bool = False) -> Workspace:

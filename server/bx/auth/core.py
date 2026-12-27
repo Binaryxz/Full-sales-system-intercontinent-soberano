@@ -34,6 +34,8 @@ PERMISSIONS: dict[str, frozenset[str]] = {
     "ai.act": frozenset({"admin", "director"}),
     "ai.train": frozenset({"admin", "director", "data_steward"}),
     "radar.write": frozenset({"admin", "director", "analyst"}),
+    # Aprovar post para publicação é decisão de dono/diretor (regra da fábrica: aprovação explícita).
+    "social.approve": frozenset({"admin", "director"}),
 }
 
 

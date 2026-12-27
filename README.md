@@ -37,3 +37,7 @@ E2E_DIRECTOR_PW=… E2E_ANALYST_PW=… node web/e2e/smoke.cjs                   
 ## Radar de concorrentes
 
 Monitoramento de site, notícias e Instagram dos concorrentes por produto, "onde estamos pior" e análise comparativa. Ver [docs/radar.md](docs/radar.md).
+
+## Redes sociais
+
+Fila de aprovação, publicados e métricas da fábrica de conteúdo (repo `Binaryxz/deepfake`), com aprovação por papel e auditada. Ver [docs/social.md](docs/social.md).

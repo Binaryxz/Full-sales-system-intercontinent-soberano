@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 
 from bx.api.ai import router as ai_router
 from bx.api.radar import router as radar_router
+from bx.api.social import router as social_router
 from bx.api.deps import Scope, scoped
 from bx.api.routes import router
 from bx.auth.core import audit
@@ -41,6 +42,7 @@ def create_app() -> FastAPI:
     app.include_router(router)
     app.include_router(ai_router)
     app.include_router(radar_router)
+    app.include_router(social_router)
     if s.radar_scheduler:
         @app.on_event("startup")
         def _radar_scheduler() -> None:

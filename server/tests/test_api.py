@@ -429,3 +429,97 @@ def test_radar_scheduler_single_instance(app_client):
         other.commit()
         st = scheduler.run_cycle(db, fetcher=FakeFetcher(), limit=0)
         assert st is not None and st["sources"] == 0
+
+
+FABRICA_SCHEMA = """
+CREATE TABLE empresas (slug TEXT PRIMARY KEY, data TEXT NOT NULL, criado TEXT NOT NULL);
+CREATE TABLE contas (ig_user_id TEXT PRIMARY KEY, empresa TEXT NOT NULL, data TEXT NOT NULL);
+CREATE TABLE videos (id TEXT PRIMARY KEY, empresa TEXT NOT NULL, status TEXT NOT NULL, data TEXT NOT NULL,
+  criado TEXT NOT NULL, atualizado TEXT NOT NULL, publicado_em TEXT);
+CREATE TABLE metricas (media_id TEXT, t_horas INTEGER, video_id TEXT, data TEXT NOT NULL, PRIMARY KEY (media_id, t_horas));
+CREATE TABLE eventos (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, empresa TEXT, video_id TEXT,
+  nivel TEXT NOT NULL, msg TEXT NOT NULL);
+CREATE TABLE config (chave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+"""
+
+
+def _fabrica_fake(tmp: Path) -> Path:
+    import json
+    import sqlite3
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    (tmp / "midia" / "v1").mkdir(parents=True)
+    (tmp / "midia" / "v1" / "final.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    (tmp.parent / "fora.png").write_bytes(b"x")
+    c = sqlite3.connect(tmp / "fabrica.sqlite")
+    c.executescript(FABRICA_SCHEMA)
+    for slug, nome in [("binaryxz-br", "Binary XZ BR"), ("binaryxz-yt", "Binary YouTube"), ("core-pt", "Core")]:
+        c.execute("INSERT INTO empresas VALUES (?,?,?)", (slug, json.dumps({"slug": slug, "nome": nome, "idioma": "pt-BR",
+                                                                            "autonomia": "L2", "posts_por_dia": 1}), now))
+    c.execute("INSERT INTO contas VALUES ('1789', 'binaryxz-br', '{}')")
+    vids = [
+        ("v1", "binaryxz-br", "aguardando_aprovacao", {"pauta": {"tema": "Máquina Cripto"}, "roteiro": {
+            "titulo": "Máquina Cripto", "legenda": "Receba em Pix e liquide em USDT", "hashtags": ["fintech"]},
+            "factcheck": {"aprovado": True}, "artefato": {"mp4": str(tmp / "midia" / "v1" / "final.mp4"),
+                                                          "capa": str(tmp.parent / "fora.png"), "duracao_s": 31.5}}, None),
+        ("v2", "binaryxz-br", "publicado", {"pauta": {"tema": "Multi-moeda"}, "publicacao": {
+            "media_id": "m2", "permalink": "https://www.instagram.com/reel/abc/"}}, now),
+        ("v3", "core-pt", "aguardando_aprovacao", {"pauta": {"tema": "LLC em Wyoming"}}, None),
+        ("v4", "binaryxz-br", "render", {"pauta": {"tema": "Binary Start"}}, None),
+    ]
+    for vid, emp, st, doc, pub in vids:
+        c.execute("INSERT INTO videos VALUES (?,?,?,?,?,?,?)", (vid, emp, st, json.dumps(doc), now, now, pub))
+    c.execute("INSERT INTO metricas VALUES ('m2', 24, 'v2', ?)", (json.dumps({"reach": 1200, "plays": 3400, "saves": 9}),))
+    c.commit()
+    c.close()
+    return tmp
+
+
+def test_social_queue_approval_and_isolation(app_client, tmp_path):
+    import sqlite3
+    import bx.api.social as social
+    from bx.social.fabrica import Fabrica
+    social._fabrica_factory = lambda: None
+    try:
+        d = login(app_client, "diretor@binaryxz.com")
+        off = d.get("/api/w/binary/social").json()
+        assert off["disponivel"] is False and off["modo"] == "off"
+        data = _fabrica_fake(tmp_path / "data")
+        social._fabrica_factory = lambda: Fabrica(data)
+        s = d.get("/api/w/binary/social").json()
+        assert [m["slug"] for m in s["marcas"]] == ["binaryxz-br", "binaryxz-yt"]       # Core fica fora
+        br = s["marcas"][0]
+        assert br["conta_conectada"] and br["status"]["aguardando_aprovacao"] == 1 and br["publicados_7d"] == 1
+        assert [p["id"] for p in s["aguardando"]] == ["v1"] and s["pode_aprovar"] is True
+        assert s["recentes"][0]["metricas"]["plays"] == 3400
+        assert d.get("/api/w/binary/social/posts/v3").status_code == 404                 # post da Core
+        assert d.get("/api/w/binary/social/posts/v1/midia/video").status_code == 200
+        assert d.get("/api/w/binary/social/posts/v1/midia/capa").status_code == 404      # fora de FABRICA_DATA
+        # decisões: off recusa; dry_run só audita; on grava na fábrica
+        assert d.post("/api/w/binary/social/posts/v1/decisao", json={"aprovar": True}, headers=H).status_code == 409
+        d.patch("/api/w/binary/integrations/social", json={"mode": "dry_run", "reason": "homologação"}, headers=H)
+        r = d.post("/api/w/binary/social/posts/v1/decisao", json={"aprovar": True}, headers=H).json()
+        assert r["dry_run"] is True and d.get("/api/w/binary/social/posts/v1").json()["status"] == "aguardando_aprovacao"
+        assert d.post("/api/w/binary/social/posts/v1/decisao", json={"aprovar": False}, headers=H).status_code == 422
+        d.patch("/api/w/binary/integrations/social", json={"mode": "on", "reason": "liberado"}, headers=H)
+        a = login(app_client, "leitor@binaryxz.com")
+        assert a.post("/api/w/binary/social/posts/v1/decisao", json={"aprovar": True}, headers=H).status_code == 403
+        d = login(app_client, "diretor@binaryxz.com")
+        r = d.post("/api/w/binary/social/posts/v1/decisao", json={"aprovar": True}, headers=H)
+        assert r.status_code == 200 and r.json()["status"] == "aprovado"
+        assert d.post("/api/w/binary/social/posts/v1/decisao", json={"aprovar": True}, headers=H).status_code == 409
+        row = sqlite3.connect(data / "fabrica.sqlite").execute("SELECT status, data FROM videos WHERE id='v1'").fetchone()
+        assert row[0] == "aprovado" and '"por": "diretor@binaryxz.com (painel BX)"' in row[1]
+        det = d.get("/api/w/binary/social/posts/v1").json()
+        assert det["eventos"][0]["msg"].startswith("aprovado por diretor@binaryxz.com")
+        log = d.get("/api/w/binary/audit").json()["items"]
+        assert {"social.approve", "social.approve.dry_run"} <= {e["action"] for e in log}
+        # Core vê só a própria marca e não aprova sem a integração ligada no workspace dela
+        k = login(app_client, "core2@corebr.io")
+        cs = k.get("/api/w/core/social").json()
+        assert [m["slug"] for m in cs["marcas"]] == ["core-pt"] and [p["id"] for p in cs["aguardando"]] == ["v3"]
+        assert k.post("/api/w/core/social/posts/v3/decisao", json={"aprovar": True}, headers=H).status_code == 409
+        d = login(app_client, "diretor@binaryxz.com")
+        d.patch("/api/w/binary/integrations/social", json={"mode": "off", "reason": "fim do teste"}, headers=H)
+    finally:
+        social._fabrica_factory = None

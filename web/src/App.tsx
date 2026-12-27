@@ -14,6 +14,7 @@ import KillSwitches from "./pages/KillSwitches";
 import AIFactory from "./pages/AIFactory";
 import Integrations from "./pages/Integrations";
 import Radar from "./pages/Radar";
+import Social from "./pages/Social";
 import Audit from "./pages/Audit";
 
 type Ctx = { me: Me; refresh: () => void };
@@ -57,6 +58,7 @@ const NAV: Nav[] = [
   { path: "ai", key: "ai", icon: "sparkle", perm: "ai.read" },
   { path: "kill-switches", key: "kill", icon: "power" },
   { path: "radar", key: "radar", icon: "radar" },
+  { path: "social", key: "social", icon: "social" },
   { path: "integrations", key: "integrations", icon: "plug" },
 ];
 
@@ -135,6 +137,7 @@ function Shell() {
           <Route path="kill-switches" element={<KillSwitches />} />
           <Route path="ai" element={<AIFactory />} />
           <Route path="radar" element={<Radar />} />
+          <Route path="social" element={<Social />} />
           <Route path="integrations" element={<Integrations />} />
           <Route path="audit" element={<Audit />} />
           <Route path="*" element={<Navigate to="overview" replace />} />

@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     meta_token: SecretStr | None = None
     graph_url: str = "https://graph.facebook.com/v21.0"
     # Notícias: GDELT (aberto, 1 req/5 s) + feeds RSS setoriais filtrados pelo nome do concorrente.
+    # Fábrica de conteúdo (repo Binaryxz/deepfake, fabrica/): pasta FABRICA_DATA com fabrica.sqlite e mídias.
+    fabrica_data: str | None = None
+    # Marca da fábrica -> workspace (prefixo do slug). Marca sem workspace não aparece em lugar nenhum.
+    social_brands: str = "core-=core,binaryxz-=binary"
     radar_gdelt_url: str = "https://api.gdeltproject.org/api/v2/doc/doc"
     radar_news_feeds: str = ("https://finsidersbrasil.com.br/feed/,https://agfeed.com.br/feed/")
 
