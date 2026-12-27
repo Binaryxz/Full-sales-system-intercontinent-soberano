@@ -276,10 +276,51 @@ RESEARCHED = [
 ]
 
 
+SITE = "binaryxz.com/fintech-os (27/12/2026)"
+# Nível da Binary no Fintech OS, com evidência pública e material comercial próprio. Só preenche onde
+# ninguém avaliou ainda (nunca sobrescreve um nível registrado por diretor).
+OWN_LEVELS = {
+    "fin_account": (2, f"Conta digital declarada ({SITE}); 35+ modelos prontos no material de vendas Europa"),
+    "fin_pix": (2, f"Pix e boletos declarados ({SITE})"),
+    "fin_cards": (2, f"Cartões declarados ({SITE})"),
+    "fin_credit": (2, f"Crédito com regras do cliente, análise com parceiro ({SITE})"),
+    "fin_license": (1, f"Sem licença própria: 'serviços regulados são prestados por parceiros autorizados' ({SITE}); parceiro não nomeado"),
+    "fin_app": (1, f"Produto sob medida, sem white label pronto; implantação média de 90 dias ({SITE}; roteiro de vendas BR)"),
+    "fin_api": (0, f"Nenhuma documentação pública de API/SDK no site ({SITE})"),
+    "fin_eu": (1, f"Multimoedas (Euro, Libra) declarado; sem evidência de IBAN/e-money próprio ou de parceiro EMI ({SITE})"),
+    "fin_price": (1, "Sem preço público ('condições em proposta'); setup a partir de R$ 30 mil no roteiro de vendas BR"),
+}
+
+# Item com preço na planilha do time => o concorrente oferece o serviço.
+PRICING_CAPS = {"cartao": "fin_cards", "taxa_cartao": "fin_acquiring", "taxa_pix": "fin_pix", "taxa_boleto": "fin_pix",
+                "ted": "fin_pix", "pagamento_contas": "fin_pix", "abertura_pf": "fin_account", "abertura_pj": "fin_account",
+                "conta_ativa": "fin_account", "escrow": "fin_escrow", "caas": "fin_credit"}
+
+# Lista do agent_audit_ads (data/competitors.csv): Instagram e concorrentes que faltavam.
+ADS_LIST = [
+    ("Idez", "idezdigital", None, ["fintech"]), ("Paytime", "paytimebr", None, ["fintech"]),
+    ("Hiperbanco", "hiperbanco", None, ["fintech"]),
+    ("Mestres da Web", "mestresdaweb", "https://mestresdaweb.com.br", ["tech_ops"]),
+    ("WEB7 Digital", "agenciaweb7digital", "https://agenciaweb7.com.br", ["tech_ops"]),
+    ("Fraktal Software", "fraktalsoftwares", "https://fraktalsoftwares.com.br", ["tech_ops"]),
+    ("Crosoften", None, "https://crosoften.com", ["tech_ops"]),
+    ("Mettapay", "mettapay", "https://mettapay.com.br", ["fintech"]),
+    ("Finuse", None, None, ["fintech"]),
+]
+EXTRA_RESEARCH = {"QI Tech": {"fin_license": (3, "QI SCD: sociedade de crédito direto autorizada pelo BCB — revisar", None)}}
+
+
 def _caps(db: Db, ws: Workspace) -> int:
     have = set(db.scalars(select(Capability.key).where(Capability.workspace_id == ws.id)))
     rows = list(PRODUCT_CAPABILITIES) + [("sales_platform", "sp_" + k, a, l, w, o, e) for k, a, l, w, o, e in CAPABILITIES]
     n = 0
+    existing = {c.key: c for c in db.scalars(select(Capability).where(Capability.workspace_id == ws.id))}
+    for key, (lvl, ev) in OWN_LEVELS.items():
+        c = existing.get(key)
+        if c is not None and c.our_level is None:
+            c.our_level, c.our_evidence = lvl, ev
+    rows = [(p, k, a, l, w, OWN_LEVELS.get(k, (o, e))[0] if o is None else o, OWN_LEVELS.get(k, (o, e))[1] if o is None else e)
+            for p, k, a, l, w, o, e in rows]
     for product, key, area, label, weight, our, ev in rows:
         if key not in have:
             db.add(Capability(workspace_id=ws.id, key=key, product=product, area=area, label=label, weight=weight,
@@ -291,7 +332,7 @@ def _caps(db: Db, ws: Workspace) -> int:
 def add_standard_sources(db, ws, c: Competitor, instagram: str | None) -> None:
     """Notícias (GDELT pelo nome) sempre; Instagram quando houver perfil."""
     from bx.radar.sources import gdelt_url, ig_username
-    have = {s.url for s in c.sources} if c.sources else set()
+    have = set(db.scalars(select(CompetitorSource.url).where(CompetitorSource.competitor_id == c.id)))  # autoflush vê pendentes
     urls = [("news", gdelt_url(c.name))]
     if ig_username(instagram):
         urls.append(("instagram", f"https://www.instagram.com/{ig_username(instagram)}/"))
@@ -351,6 +392,33 @@ def seed_radar(db: Db, ws: Workspace) -> dict:
                   markets=c["markets"], status="tracked", country=c.get("country"), instagram=c.get("instagram"),
                   priority=bool(c.get("priority")), pricing=c["pricing"], notes=notes)
         added["tracked"] += ok
+    for c in db.scalars(select(Competitor).where(Competitor.workspace_id == ws.id, Competitor.category != "self")):
+        derived = {PRICING_CAPS[k]: (2, f"Cobra '{k}' na tabela de preços da planilha do time", None)
+                   for k in (c.pricing or {}) if k in PRICING_CAPS}
+        derived.update(EXTRA_RESEARCH.get(c.name, {}))
+        if derived:
+            _caps_for(db, ws, c, derived)
+    for name, handle, site, prods in ADS_LIST:
+        ig = f"https://www.instagram.com/{handle}/" if handle else None
+        c = db.scalar(select(Competitor).where(Competitor.workspace_id == ws.id, func.lower(Competitor.name) == name.lower()))
+        if c is None:
+            added["tracked"] += _add(db, ws, have, name=name, website=site, products=prods, category="software_house"
+                                     if prods == ["tech_ops"] else "baas", markets=["br"], status="tracked", instagram=ig,
+                                     notes="Origem: agent_audit_ads (data/competitors.csv)" +
+                                     ("" if site else " — site a confirmar"))
+        elif ig and not c.instagram:
+            c.instagram = ig
+            db.flush()
+            add_standard_sources(db, ws, c, ig)
+    me = db.scalar(select(Competitor).where(Competitor.workspace_id == ws.id, Competitor.category == "self"))
+    if me is not None:
+        if not me.instagram:
+            me.instagram = "https://www.instagram.com/binary_xz/"
+            db.flush()
+            add_standard_sources(db, ws, me, me.instagram)
+        if not me.pricing:
+            me.pricing = {"setup_brl": 30000}
+            me.price_note = "Fintech OS a partir de R$ 30 mil; Tech Operations a partir de R$ 14 mil (roteiro de vendas BR)"
     for name, site, prods, cat, markets, price, caps in RESEARCHED:
         added["suggested"] += _add(db, ws, have, name=name, website=site, products=prods, category=cat, markets=markets,
                                    status="suggested", price=price, caps=caps, notes="Pesquisa de 27/12/2026 — confirmar.")

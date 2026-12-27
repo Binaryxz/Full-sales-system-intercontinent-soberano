@@ -258,9 +258,17 @@ def test_radar_gaps_seeded_and_honest(app_client):
         assert names[n]["status"] == "tracked" and names[n]["priority"] is True, n
     assert names["Hiperbanco"]["pricing"]["setup_brl"] == 78900
     assert set(names["Significa"]["products"]) == {"fintech", "tech_ops"}
-    # Fintech OS: nosso nível não avaliado -> nada vira "vantagem"; aparece como a avaliar
+    # Fintech OS: nível preenchido com evidência; licença é a maior lacuna; sem evidência fica "a avaliar"
     f = c.get("/api/w/binary/radar?product=fintech").json()
-    assert f["gaps"] == [] and any(g["key"] == "fin_account" for g in f["unassessed"])
+    lic = next(g for g in f["gaps"] if g["key"] == "fin_license")
+    assert lic["our_level"] == 1 and lic["gap"] == 2 and "parceiros autorizados" in lic["our_evidence"]
+    assert {"QI Tech", "Dock"} <= {a["competitor"] for a in lic["ahead"]}
+    cards = next(g for g in f["gaps"] if g["key"] == "fin_cards")    # quem só cobra cartão empata; a Dock é referência
+    assert cards["gap"] == 1 and [a["competitor"] for a in cards["ahead"]] == ["Dock"]
+    assert any(g["key"] == "fin_escrow" for g in f["unassessed"])     # escrow: sem evidência nossa
+    assert names["Idez"]["instagram"] == "https://www.instagram.com/idezdigital/"
+    assert "Mestres da Web" in names and names["Mestres da Web"]["status"] == "tracked"
+    assert r["self"]["pricing"]["setup_brl"] == 30000
     assert all(x["product"] == "fintech" for x in f["capabilities"])
     assert all("fintech" in x["products"] for x in f["competitors"])
     # AI OS tem níveis com evidência: lacunas reais aparecem, preço público (3) não
