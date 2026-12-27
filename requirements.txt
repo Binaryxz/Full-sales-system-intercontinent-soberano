@@ -1,0 +1,2 @@
+# Deploy com Git (Flux Orbit): instala a API a partir de server/ (pyproject).
+./server

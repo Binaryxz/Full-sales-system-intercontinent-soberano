@@ -10,3 +10,6 @@ dist/
 !.env.example
 e2e-shots/
 *.tsbuildinfo
+
+# Painel compilado vai no repo para o Orbit (runtime Python sem Node)
+!web/dist/
