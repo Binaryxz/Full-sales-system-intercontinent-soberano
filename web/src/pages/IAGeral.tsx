@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, ApiError, upload } from "../api";
+import { api, ApiError, stream } from "../api";
 import { useWs } from "../App";
 import { Badge, ErrorBox, useApi } from "../ui";
 
@@ -82,7 +82,7 @@ export function Md({ texto }: { texto: string }) {
       continue;
     }
     if (!l.trim()) { i++; continue; }
-    const par: string[] = [];
+    const par: string[] = [linhas[i++]];   // sempre avança: linha incompleta (texto ao vivo) não trava o laço
     for (; i < linhas.length && linhas[i].trim() && !/^(#{1,4}\s|```|\s*\||\s*([-*•]|\d+[.)])\s)/.test(linhas[i]); i++) par.push(linhas[i]);
     blocos.push(<p key={k++}>{par.map((p, j) => <Fragment key={j}>{j > 0 && <br />}{inline(p)}</Fragment>)}</p>);
   }
@@ -130,7 +130,7 @@ function Grafico({ a }: { a: Art }) {
 }
 
 // ---------------------------------------------------------------- cartão de aprovação
-function Aprovacao({ a, decidir }: { a: Art; decidir: (id: string, d: "aprovar" | "recusar") => Promise<void> }) {
+function Aprovacao({ a, decidir, travado }: { a: Art; decidir: (id: string, d: "aprovar" | "recusar") => Promise<void>; travado?: boolean }) {
   const [busy, setBusy] = useState(false);
   const kind = a.status === "aprovada" ? "ok" : a.status === "recusada" ? "muted" : a.status === "falhou" ? "bad" : "warn";
   return (
@@ -142,8 +142,8 @@ function Aprovacao({ a, decidir }: { a: Art; decidir: (id: string, d: "aprovar" 
       <div className="small muted">{Object.entries(a.argumentos ?? {}).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join(" · ")}</div>
       {a.status === "pendente" && (
         <div className="row" style={{ gap: 8, marginTop: 10 }}>
-          <button className="btn sm" disabled={busy} onClick={async () => { setBusy(true); await decidir(a.id, "aprovar"); setBusy(false); }}>Aprovar</button>
-          <button className="btn ghost sm" disabled={busy} onClick={async () => { setBusy(true); await decidir(a.id, "recusar"); setBusy(false); }}>Recusar</button>
+          <button className="btn sm" disabled={busy || travado} onClick={async () => { setBusy(true); await decidir(a.id, "aprovar"); setBusy(false); }}>Aprovar</button>
+          <button className="btn ghost sm" disabled={busy || travado} onClick={async () => { setBusy(true); await decidir(a.id, "recusar"); setBusy(false); }}>Recusar</button>
         </div>)}
       {a.status === "falhou" && <div className="small" style={{ color: "var(--bad, #e66)", marginTop: 6 }}>{a.erro}</div>}
       {a.status === "aprovada" && a.resultado != null && <div className="small muted" style={{ marginTop: 6 }}>Feito · {
@@ -165,12 +165,13 @@ export default function IAGeral() {
   const [arquivos, setArquivos] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [seg, setSeg] = useState(0);
+  const [vivo, setVivo] = useState<{ texto: string; acoes: Acao[]; arts: Art[]; usando: boolean } | null>(null);
   const [lado, setLado] = useState(false);
   const [err, setErr] = useState<ApiError | null>(null);
   const fim = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { fim.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [msgs, busy, arts.length]);
+  useEffect(() => { fim.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [msgs, busy, arts.length, vivo?.texto.length, vivo?.arts.length]);
   useEffect(() => { if (!busy) return; setSeg(0); const t = setInterval(() => setSeg((s) => s + 1), 1000); return () => clearInterval(t); }, [busy]);
   useEffect(() => { const t = taRef.current; if (t) { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 220) + "px"; } }, [texto]);
 
@@ -189,19 +190,27 @@ export default function IAGeral() {
     const anexos = arquivos;
     setErr(null); setBusy(true); setTexto(""); setArquivos([]);
     setMsgs((x) => [...x, { de: "user", texto: m, turno, anexos: anexos.map((f) => f.name) }]);
+    type R = { id: string; resposta: string; acoes: Acao[]; artefatos: Art[]; turno: number };
+    let final: R | null = null;
+    setVivo({ texto: "", acoes: [], arts: [], usando: false });
     try {
-      type R = { id: string; resposta: string; acoes: Acao[]; artefatos: Art[]; turno: number };
-      const d = anexos.length
-        ? await upload<R>(`/w/${slug}/ia-geral/com-anexos`, { mensagem: m, ...(cid ? { conversa_id: cid } : {}), arquivos: anexos })
-        : await api<R>(`/w/${slug}/ia-geral`, { method: "POST", body: { mensagem: m, conversa_id: cid } });
+      await stream(`/w/${slug}/ia-geral/stream`, { mensagem: m, ...(cid ? { conversa_id: cid } : {}), arquivos: anexos }, (ev) => {
+        if (ev.t === "texto") setVivo((v) => v && { ...v, texto: v.texto + ev.d, usando: false });
+        else if (ev.t === "etapa") setVivo((v) => v && { ...v, texto: v.texto && !v.texto.endsWith("\n\n") ? v.texto + "\n\n" : v.texto });
+        else if (ev.t === "ferramenta") setVivo((v) => v && { ...v, acoes: [...v.acoes, ev], usando: true });
+        else if (ev.t === "artefato") setVivo((v) => v && { ...v, arts: [...v.arts, ev.a] });
+        else if (ev.t === "erro") throw new ApiError(ev.status ?? 500, ev.detalhe ?? "erro");
+        else if (ev.t === "fim") final = ev as R;
+      });
+      const d = final as R | null;
+      if (!d) throw new ApiError(0, "A conexão caiu antes do fim. Abra a conversa na lista para ver se ela terminou.");
       setCid(d.id);
       setMsgs((x) => [...x, { de: "assistant", texto: d.resposta || "(sem texto)", turno: d.turno }]);
       setAcoes((x) => [...x, ...d.acoes]);
       setArts((x) => [...x, ...d.artefatos]);
-      q.reload();
     } catch (e) {
       setErr(e as ApiError); setMsgs((x) => x.slice(0, -1)); setTexto(m); setArquivos(anexos);
-    } finally { setBusy(false); }
+    } finally { setBusy(false); setVivo(null); q.reload(); }
   }
   async function decidir(id: string, decisao: "aprovar" | "recusar") {
     if (!cid) return;
@@ -255,7 +264,13 @@ export default function IAGeral() {
               </div>
             );
           })}
-          {busy && <div className="iamsg ia"><div className="iapensando"><i /><i /><i /> pensando e usando as ferramentas · {seg}s</div></div>}
+          {busy && vivo && (
+            <div className="iamsg ia" aria-live="polite">
+              {vivo.acoes.length > 0 && <div className="iatools ao-vivo">{vivo.acoes.map((a, j) => <span key={j} className={a.ok ? "" : "bad"}>⚙ {NOMES[a.ferramenta] ?? a.ferramenta}{a.ok ? "" : " (recusado)"}</span>)}</div>}
+              {vivo.texto && <div className="iacursor"><Md texto={vivo.texto} /></div>}
+              {vivo.arts.map((a) => a.tipo === "grafico" ? <Grafico key={a.id} a={a} /> : <Aprovacao key={a.id} a={a} decidir={decidir} travado />)}
+              {(!vivo.texto || vivo.usando) && <div className="iapensando"><i /><i /><i /> {vivo.usando ? "usando as ferramentas" : "pensando"} · {seg}s</div>}
+            </div>)}
           {err && <ErrorBox e={err} />}
           <div ref={fim} />
         </div>

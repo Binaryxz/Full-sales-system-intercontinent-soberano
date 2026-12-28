@@ -63,3 +63,33 @@ export async function upload<T = any>(path: string, fields: Record<string, strin
   }
   return data as T;
 }
+
+// POST multipart que responde em SSE (text/event-stream): chama onEvent a cada `data:`; erro HTTP vira ApiError.
+export async function stream(path: string, fields: Record<string, string | Blob | Blob[]>, onEvent: (ev: any) => void): Promise<void> {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(fields)) for (const x of Array.isArray(v) ? v : [v]) fd.append(k, x);
+  let r: Response;
+  try {
+    r = await fetch(`/api${path}`, { method: "POST", headers: { Accept: "text/event-stream", "X-BX-CSRF": "1" }, credentials: "same-origin", body: fd });
+  } catch {
+    throw new ApiError(0, "network");
+  }
+  if (!r.ok || !r.body) {
+    const data = safeJson(await r.text());
+    const d = data?.detail;
+    throw new ApiError(r.status, typeof d === "string" ? d : Array.isArray(d) ? d.map((x: any) => x.msg).join("; ") : r.statusText);
+  }
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i: number;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const bloco = buf.slice(0, i); buf = buf.slice(i + 2);
+      for (const linha of bloco.split("\n")) if (linha.startsWith("data: ")) onEvent(JSON.parse(linha.slice(6)));
+    }
+  }
+}

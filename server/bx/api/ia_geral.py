@@ -7,7 +7,13 @@ from __future__ import annotations
 
 import uuid
 
+import json
+import queue
+import threading
+from types import SimpleNamespace
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -94,7 +100,7 @@ def abrir(cid: uuid.UUID, sc: Scope = Depends(scoped("executor.write"))) -> dict
                          "anexos": _anexos_publicos(c)}
 
 
-def _turno(sc: Scope, mensagem: str, conversa_id, arquivos: list[tuple[str, bytes]]) -> dict:
+def _turno(sc, mensagem: str, conversa_id, arquivos: list[tuple[str, bytes]], emit=None) -> dict:
     c = _conversa(sc, conversa_id) if conversa_id else None
     blocos, metas = [], []
     for nome, dados in arquivos[:MAX_ANEXOS]:
@@ -116,7 +122,7 @@ def _turno(sc: Scope, mensagem: str, conversa_id, arquivos: list[tuple[str, byte
     turno_n = sum(1 for m in historico if _e_do_dono(m)) + 1
     t = ia.Turno(anexos=anexos_conv)
     try:
-        msgs, texto, feitas = ia.conversar(sc.db, sc.ws, sc.user.email, historico, mensagem, sc.role, t, blocos, notas)
+        msgs, texto, feitas = ia.conversar(sc.db, sc.ws, sc.user.email, historico, mensagem, sc.role, t, blocos, notas, emit)
     except ia.IAIndisponivel as e:
         sc.db.rollback()
         raise HTTPException(503, str(e))
@@ -144,14 +150,67 @@ def turno(body: TurnoIn, sc: Scope = Depends(scoped("executor.write"))) -> dict:
 
 @router.post("/w/{ws_slug}/ia-geral/com-anexos")
 def turno_com_anexos(mensagem: str = Form(..., min_length=1, max_length=20000), conversa_id: str | None = Form(None),
-                           arquivos: list[UploadFile] = File(default=[]), sc: Scope = Depends(scoped("executor.write"))) -> dict:
+                     arquivos: list[UploadFile] = File(default=[]), sc: Scope = Depends(scoped("executor.write"))) -> dict:
+    return _turno(sc, mensagem, uuid.UUID(conversa_id) if conversa_id else None, _ler(arquivos))
+
+
+def _ler(arquivos: list[UploadFile]) -> list[tuple[str, bytes]]:
     lidos = []
     for f in arquivos[:MAX_ANEXOS]:
         dados = f.file.read(25_000_001)
         if len(dados) > 25_000_000:
             raise HTTPException(413, f"{f.filename}: acima de 25 MB")
         lidos.append((f.filename or "anexo", dados))
-    return _turno(sc, mensagem, uuid.UUID(conversa_id) if conversa_id else None, lidos)
+    return lidos
+
+
+def _sse(ev: dict) -> str:
+    return f"data: {json.dumps(ev, ensure_ascii=False, default=str)}\n\n"
+
+
+@router.post("/w/{ws_slug}/ia-geral/stream")
+def turno_stream(mensagem: str = Form(..., min_length=1, max_length=20000), conversa_id: str | None = Form(None),
+                 arquivos: list[UploadFile] = File(default=[]), sc: Scope = Depends(scoped("executor.write"))) -> StreamingResponse:
+    """Mesmo turno, em SSE: texto aos pedaços, ferramentas e cartões assim que saem, e o resultado final.
+    Roda numa thread com sessão de banco própria (a da requisição fecha antes do streaming)."""
+    lidos = _ler(arquivos)
+    cid = uuid.UUID(conversa_id) if conversa_id else None
+    if cid:
+        _conversa(sc, cid)   # 404 antes de abrir o stream
+    ws_id, email, role = sc.ws.id, sc.user.email, sc.role
+    fila: queue.Queue = queue.Queue()
+    FIM = object()
+
+    def trabalhar() -> None:
+        from bx.db.models import Workspace
+        from bx.db.session import factory
+        try:
+            with factory()() as db:
+                ctx = SimpleNamespace(db=db, ws=db.get(Workspace, ws_id), user=SimpleNamespace(email=email), role=role)
+                fila.put({"t": "fim", **_turno(ctx, mensagem, cid, lidos, fila.put)})
+        except HTTPException as e:
+            fila.put({"t": "erro", "status": e.status_code, "detalhe": str(e.detail)})
+        except Exception as e:   # nunca vaza detalhe interno
+            fila.put({"t": "erro", "status": 500, "detalhe": f"IA Geral falhou: {type(e).__name__}"})
+        finally:
+            fila.put(FIM)
+
+    threading.Thread(target=trabalhar, daemon=True, name="ia-geral-turno").start()
+
+    def eventos():
+        yield ": ok\n\n"
+        while True:
+            try:
+                ev = fila.get(timeout=15)
+            except queue.Empty:
+                yield ": ping\n\n"   # mantém o proxy vivo em turnos longos
+                continue
+            if ev is FIM:
+                return
+            yield _sse(ev)
+
+    return StreamingResponse(eventos(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
 
 
 @router.post("/w/{ws_slug}/ia-geral/{cid}/aprovacoes/{aid}")

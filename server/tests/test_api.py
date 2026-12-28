@@ -1219,3 +1219,70 @@ def test_ia_geral_agentica_grafico_aprovacao_anexo(app_client):
         assert c.post(f"/api/w/binary/ia-geral/{cid}/aprovacoes/x", json={"decisao": "aprovar"}, headers=H).status_code == 403
     finally:
         ia_geral._client_factory = None
+
+
+def test_ia_geral_streaming_sse(app_client):
+    import json as _json
+    from types import SimpleNamespace as NS
+    from bx import ia_geral
+    c = app_client
+
+    class Bloco(NS):
+        def model_dump(self, exclude_none=True):
+            return {k: v for k, v in vars(self).items() if v is not None}
+
+    respostas = [
+        NS(stop_reason="tool_use", content=[
+            Bloco(type="thinking", thinking="", signature="s0"),
+            Bloco(type="tool_use", id="antes", name="pausar_tudo", input={"motivo": "não deve rodar"}),
+            Bloco(type="fallback", model="claude-opus-4-8"),
+            Bloco(type="text", text="Vou desenhar."),
+            Bloco(type="tool_use", id="g", name="grafico", input={"titulo": "T", "tipo": "linha",
+                  "series": [{"nome": "s", "pontos": [{"x": "a", "y": 1}, {"x": "b", "y": 2}]}]})]),
+        NS(stop_reason="end_turn", content=[Bloco(type="text", text="Pronto, aqui está.")]),
+    ]
+    textos = [["Vou ", "desenhar."], ["Pronto, ", "aqui está."]]
+    enviados = []
+
+    class Stream:
+        def __init__(self, i): self.i = i
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def __iter__(self):
+            yield NS(type="text", text="replay", replayed=True)
+            for t in textos[self.i]:
+                yield NS(type="text", text=t, replayed=False)
+        def get_final_message(self): return respostas[self.i]
+
+    class Msgs:
+        def stream(self, **kw):
+            enviados.append(_json.loads(_json.dumps(kw["messages"], default=str)))
+            return Stream(len(enviados) - 1)
+    ia_geral._client_factory = lambda: NS(beta=NS(messages=Msgs()))
+    try:
+        login(c, "diretor@binaryxz.com")
+        r = c.post("/api/w/binary/ia-geral/stream", data={"mensagem": "mostra"}, headers=H)
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+        evs = [_json.loads(l[6:]) for l in r.text.splitlines() if l.startswith("data: ")]
+        tipos = [e["t"] for e in evs]
+        assert "".join(e["d"] for e in evs if e["t"] == "texto") == "Vou desenhar.Pronto, aqui está."
+        assert "replay" not in r.text
+        assert tipos.index("artefato") < tipos.index("fim") and tipos[-1] == "fim"
+        assert [e["ferramenta"] for e in evs if e["t"] == "ferramenta"] == ["grafico"]   # o pedido antes do fallback não roda
+        fim = evs[-1]
+        assert fim["resposta"] == "Pronto, aqui está." or "Pronto" in fim["resposta"]
+        eco = enviados[1][-2]["content"]
+        assert [b["type"] for b in eco] == ["fallback", "text", "tool_use"]
+        from bx.db.session import factory
+        from bx.db.models import KillSwitchRow
+        from sqlalchemy import select
+        with factory()() as db:
+            assert not db.scalars(select(KillSwitchRow).where(KillSwitchRow.reason.like("%não deve rodar%"))).first()
+        conv = c.get(f"/api/w/binary/ia-geral/{fim['id']}").json()
+        assert conv["artefatos"][0]["tipo"] == "grafico" and [m["de"] for m in conv["mensagens"]] == ["user", "assistant"]
+        r = c.post("/api/w/binary/ia-geral/stream", data={"mensagem": "x", "conversa_id": "00000000-0000-0000-0000-000000000000"}, headers=H)
+        assert r.status_code == 404
+        login(c, "leitor@binaryxz.com")
+        assert c.post("/api/w/binary/ia-geral/stream", data={"mensagem": "x"}, headers=H).status_code == 403
+    finally:
+        ia_geral._client_factory = None

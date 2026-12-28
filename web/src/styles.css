@@ -334,3 +334,7 @@ textarea.code { font-family: var(--mono); font-size: 13px; line-height: 1.6; min
 }
 .iacaixa { align-items: center; }
 .iacaixa textarea { min-height: 0; height: auto; margin: 0; }
+.iatools.ao-vivo { display: flex; flex-wrap: wrap; gap: 6px; }
+.iatools.ao-vivo span { padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; animation: hero-enter .4s var(--ease) both; }
+.iatools.ao-vivo span.bad { color: var(--bad); }
+.iacursor .md > p:last-child::after { content: "▍"; color: var(--mint); margin-left: 2px; animation: iapulse 1s infinite; }

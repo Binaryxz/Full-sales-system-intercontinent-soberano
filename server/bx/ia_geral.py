@@ -439,9 +439,31 @@ def _bloco(b) -> dict:
     return b.model_dump(exclude_none=True) if hasattr(b, "model_dump") else dict(b)
 
 
+def _eco(blocos: list[dict]) -> list[dict]:
+    """Depois de um fallback no meio da resposta, raciocínio e pedidos de ferramenta anteriores ao bloco `fallback`
+    não voltam à API (nem são executados). O bloco fica onde apareceu."""
+    corte = max((i for i, b in enumerate(blocos) if b.get("type") == "fallback"), default=-1)
+    if corte < 0:
+        return blocos
+    tira = ("thinking", "redacted_thinking", "tool_use", "server_tool_use")
+    return [b for i, b in enumerate(blocos) if i >= corte or b.get("type") not in tira]
+
+
+def _chamar(client, kw: dict, emit: Callable[[dict], None] | None):
+    """Com `emit`, usa streaming e repassa o texto aos pedaços; sem, chamada simples."""
+    if emit is None or not hasattr(client.beta.messages, "stream"):
+        return client.beta.messages.create(**kw)
+    emit({"t": "etapa"})
+    with client.beta.messages.stream(**kw) as st:
+        for ev in st:
+            if getattr(ev, "type", None) == "text" and not getattr(ev, "replayed", False) and ev.text:
+                emit({"t": "texto", "d": ev.text})
+        return st.get_final_message()
+
+
 def conversar(db: Db, ws: Workspace, actor: str, historico: list[dict], texto: str, role: str | None = None,
-              turno: Turno | None = None, anexos: list[dict] | None = None, notas: list[str] | None = None
-              ) -> tuple[list[dict], str, list[dict]]:
+              turno: Turno | None = None, anexos: list[dict] | None = None, notas: list[str] | None = None,
+              emit: Callable[[dict], None] | None = None) -> tuple[list[dict], str, list[dict]]:
     """Um turno do dono. Devolve (histórico novo, resposta em texto, ações executadas). Gráficos e propostas vão em `turno`."""
     client = _client()
     turno = turno or Turno()
@@ -453,27 +475,33 @@ def conversar(db: Db, ws: Workspace, actor: str, historico: list[dict], texto: s
     sistema = [{"type": "text", "text": SISTEMA + f"\n\nWorkspace aberto: {ws.slug}.", "cache_control": {"type": "ephemeral"}}]
     resposta = None
     for _ in range(MAX_VOLTAS):
-        resposta = client.beta.messages.create(
-            model=MODELO, max_tokens=16000, system=sistema, tools=FERRAMENTAS, messages=msgs,
-            thinking={"type": "adaptive"}, output_config={"effort": "high"},
-            betas=["server-side-fallback-2026-07-01"], fallbacks="default")
-        msgs.append({"role": "assistant", "content": [_bloco(b) for b in resposta.content]})
+        kw = dict(model=MODELO, max_tokens=16000, system=sistema, tools=FERRAMENTAS, messages=msgs,
+                  thinking={"type": "adaptive"}, output_config={"effort": "high"},
+                  betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+        resposta = _chamar(client, kw, emit)
+        conteudo_ia = _eco([_bloco(b) for b in resposta.content])
+        msgs.append({"role": "assistant", "content": conteudo_ia})
         if resposta.stop_reason == "pause_turn":
             continue
         if resposta.stop_reason != "tool_use":
             break
         resultados = []
-        for b in resposta.content:
-            if getattr(b, "type", None) != "tool_use":
+        for b in conteudo_ia:   # só os pedidos de ferramenta que valem (depois de um eventual fallback)
+            if b.get("type") != "tool_use":
                 continue
+            n_arts = len(turno.artefatos)
             try:
-                saida = executar(db, ws, actor, b.name, dict(b.input or {}), role, turno)
+                saida = executar(db, ws, actor, b["name"], dict(b.get("input") or {}), role, turno)
                 db.flush()
-                feitas.append({"ferramenta": b.name, "entrada": b.input, "ok": True})
-                resultados.append({"type": "tool_result", "tool_use_id": b.id, "content": json.dumps(saida, ensure_ascii=False, default=str)[:60000]})
+                feitas.append({"ferramenta": b["name"], "entrada": b.get("input"), "ok": True})
+                resultados.append({"type": "tool_result", "tool_use_id": b["id"], "content": json.dumps(saida, ensure_ascii=False, default=str)[:60000]})
             except Exception as e:   # erro volta para a IA; nada é executado pela metade fora daqui
-                feitas.append({"ferramenta": b.name, "entrada": b.input, "ok": False, "erro": str(e)[:300]})
-                resultados.append({"type": "tool_result", "tool_use_id": b.id, "content": f"erro: {e}"[:2000], "is_error": True})
+                feitas.append({"ferramenta": b["name"], "entrada": b.get("input"), "ok": False, "erro": str(e)[:300]})
+                resultados.append({"type": "tool_result", "tool_use_id": b["id"], "content": f"erro: {e}"[:2000], "is_error": True})
+            if emit:
+                emit({"t": "ferramenta", **feitas[-1]})
+                for a in turno.artefatos[n_arts:]:
+                    emit({"t": "artefato", "a": a})
         msgs.append({"role": "user", "content": resultados})
     texto_final = ""
     if resposta is not None:
