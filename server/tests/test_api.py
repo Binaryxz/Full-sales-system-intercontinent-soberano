@@ -1130,14 +1130,18 @@ def test_cofre_importa_tokens_validos_de_handoff(app_client, tmp_path, monkeypat
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("a/HANDOFF.md", "CHATWOOT_API_TOKEN=tokenvelhoinvalido123\nMETA_ACCESS_TOKEN: xxx_seu_token_aqui\n")
-        z.writestr("b/.env", "CHATWOOT_API_TOKEN='tokenbomdochatwoot456'\nPOSTGRES_PASSWORD=naoimporta123456\n")
-    api_cofre._http_factory = lambda: NS(get=lambda url, headers: NS(status_code=200 if "tokenbom" in str(headers) else 401))
+        z.writestr("b/.env", "CHATWOOT_API_TOKEN='tokenbomdochatwoot456'\nPOSTGRES_PASSWORD=naoimporta123456\n"
+                   "APOLLO_API_KEY=apollo9chave8real7x\nSERPAPI_KEY=ver-no-cofre-seguro\nMETA_AD_ACCOUNT_ID=act_12345\n")
+    api_cofre._http_factory = lambda: NS(get=lambda url, headers, **kw: NS(status_code=200 if "tokenbom" in str(headers) else 401))
     try:
         login(c, "super2@binaryxz.com")
         r = c.post("/api/cofre/importar", files={"arquivo": ("pacote.zip", buf.getvalue(), "application/zip")}, headers=H)
         assert r.status_code == 200, r.text
-        assert r.json()["resultado"] == {"chatwoot_token": {"encontrados": 2, "guardado": True}}
-        assert "tokenbom" not in r.text and "naoimporta" not in r.text
+        assert r.json()["resultado"] == {"chatwoot_token": {"encontrados": 2, "guardado": True, "testado": True},
+                                         "apollo_key": {"encontrados": 1, "guardado": True, "testado": None},
+                                         "meta_ad_account": {"encontrados": 1, "guardado": True, "testado": None}}
+        assert "tokenbom" not in r.text and "naoimporta" not in r.text and "apollo9" not in r.text
+        assert cofre.get("apollo_key") == "apollo9chave8real7x" and cofre.get("serpapi_key") is None
         assert cofre.get("chatwoot_token") == "tokenbomdochatwoot456"
     finally:
         api_cofre._http_factory = None
@@ -1286,3 +1290,196 @@ def test_ia_geral_streaming_sse(app_client):
         assert c.post("/api/w/binary/ia-geral/stream", data={"mensagem": "x"}, headers=H).status_code == 403
     finally:
         ia_geral._client_factory = None
+
+
+def test_token_api_sessao_claude_escopo_fechado(app_client):
+    from bx.executor.atuacoes import do_workspace
+    c = app_client
+    login(c, "diretor@binaryxz.com")
+    r = c.post("/api/w/binary/ia-geral/acesso", json={"nome": "Claude Code", "escopo": "operar", "dias": 30}, headers=H)
+    assert r.status_code == 200, r.text
+    tok, tid = r.json()["token"], r.json()["id"]
+    assert tok.startswith("bxk_")
+    assert "token" not in c.get("/api/w/binary/ia-geral/acesso").json()["tokens"][0]
+    leit = c.post("/api/w/binary/ia-geral/acesso", json={"nome": "leitura", "escopo": "leitura"}, headers=H).json()["token"]
+    c.cookies.clear()
+    B = {"Authorization": f"Bearer {tok}"}
+    assert c.get("/api/me", headers=B).status_code == 200
+    assert c.get("/api/w/binary/verticais", headers=B).status_code == 200
+    assert c.get("/api/w/binary/ia-geral/ferramentas", headers=B).json()["ferramentas"]
+    for url in ("/api/w/binary/verticais/fintech/conversas", "/api/w/binary/accounts", "/api/w/binary/prospect/leads",
+                "/api/w/binary/ia-geral/acesso", "/api/cofre", "/api/w/core/verticais"):
+        assert c.get(url, headers=B).status_code == 403, url
+    assert c.post("/api/w/binary/kill-switches/x/release", headers=B).status_code == 403
+    assert c.post("/api/w/binary/ia-geral/acesso", json={"nome": "x", "escopo": "operar"}, headers=B).status_code == 403
+    r = c.post("/api/w/binary/ia-geral/ferramenta/definir_modo", json={"argumentos": {"integracao": "chatwoot", "modo": "on", "motivo": "x"}}, headers=B)
+    assert r.status_code == 200 and r.json()["ok"] is False and "off, dry_run ou shadow" in r.json()["erro"]
+    aid = do_workspace("binary")[0]["id"]
+    r = c.post("/api/w/binary/ia-geral/ferramenta/propor", json={"argumentos": {"acao": "trocar_modelo_executor",
+               "argumentos": {"atuacao": aid, "modelo": "bx-v3"}, "resumo": "teste"}}, headers=B).json()
+    assert r["ok"] and r["artefatos"][0]["status"] == "pendente"
+    cid, aprov = r["conversa"], r["artefatos"][0]["id"]
+    assert c.post(f"/api/w/binary/ia-geral/{cid}/aprovacoes/{aprov}", json={"decisao": "aprovar"}, headers=B).status_code == 403
+    assert c.post("/api/w/binary/ia-geral/ferramenta/panorama", json={}, headers={"Authorization": f"Bearer {leit}"}).status_code == 403
+    assert c.get("/api/w/binary/verticais", headers={"Authorization": f"Bearer {leit}"}).status_code == 200
+    login(c, "diretor@binaryxz.com")
+    conv = c.get(f"/api/w/binary/ia-geral/{cid}").json()
+    assert conv["titulo"] == "Sessão Claude · Claude Code" and conv["artefatos"][0]["status"] == "pendente"
+    assert c.post(f"/api/w/binary/ia-geral/{cid}/aprovacoes/{aprov}", json={"decisao": "aprovar"}, headers=H).json()["artefato"]["status"] == "aprovada"
+    assert c.delete(f"/api/w/binary/ia-geral/acesso/{tid}", headers=H).json()["revogado"] is True
+    c.cookies.clear()
+    assert c.get("/api/w/binary/verticais", headers=B).status_code == 401
+
+
+def test_ia_geral_motor_binary_ferramentas_por_texto(app_client, monkeypatch):
+    from bx import ia_geral as ia
+    from bx.db.models import Workspace
+    from bx.db.session import factory
+    pedidos = []
+
+    class Plat:
+        def _req(self, metodo, caminho, json=None):
+            pedidos.append(json)
+            if len(pedidos) == 1:
+                txt = '<think>vou ver</think><ferramenta>{"nome": "panorama", "argumentos": {}}</ferramenta>'
+            elif len(pedidos) == 2:
+                txt = '<ferramenta>{"nome": "definir_modo", "argumentos": {"integracao": "chatwoot", "modo": "on", "motivo": "x"}}</ferramenta>'
+            else:
+                txt = "Tudo certo: o Chatwoot segue fora do envio real."
+            return {"choices": [{"message": {"content": txt}}]}
+
+    monkeypatch.setattr(ia, "_client_factory", lambda: ia.BinaryMotor(Plat(), "qwen3.6-binary-35b-a3b"))
+    eventos = []
+    with factory()() as db:
+        ws = db.query(Workspace).filter_by(slug="binary").one()
+        assert ia.motor(ws) == "binary" and ia.nome_modelo(ws) == "qwen3.6-binary-35b-a3b"
+        assert ia.motor(db.query(Workspace).filter_by(slug="core").one()) == "anthropic"
+        _, texto, feitas = ia.conversar(db, ws, "diretor@binaryxz.com", [], "Como estamos? Meu tel 11 99999-8888",
+                                        role="director")
+    assert texto == "Tudo certo: o Chatwoot segue fora do envio real."
+    assert [f["ferramenta"] for f in feitas] == ["panorama", "definir_modo"]
+    assert feitas[0]["ok"] and not feitas[1]["ok"]                      # travas valem para o modelo da Binary também
+    sis = pedidos[0]["messages"][0]["content"]
+    assert "<ferramenta>" in sis and "- propor {" in sis
+    assert "99999-8888" not in pedidos[0]["messages"][-1]["content"]   # contato mascarado
+    ultimo = pedidos[2]["messages"]
+    assert "Resultado de panorama" in ultimo[-3]["content"] and "Resultado de definir_modo (ERRO)" in ultimo[-1]["content"]
+
+
+def test_plat_roteiro_opus_e_screening(app_client, monkeypatch, tmp_path):
+    import json as _j
+    from types import SimpleNamespace as NS
+    from bx import ia_geral as ia, ia_plat, ia_video, screening as scr
+    from bx.api import screening as api_scr
+    from bx.db.models import ScreeningCanal, Workspace
+    from bx.db.session import factory
+    from bx.executor import binaryplat
+    monkeypatch.setenv("BX_COFRE", str(tmp_path / "cofre.json"))
+    chamadas = []
+
+    class Plat:
+        def _req(self, m, path, **kw):
+            chamadas.append((m, path, kw.get("json")))
+            if path == "/rag/collections" and m == "GET":
+                return {"collections": [{"id": "c1", "name": "objecoes"}]}
+            if path == "/rag/search":
+                return {"results": [{"text": "preço: mostrar ROI em 30 dias", "score": 0.9}]}
+            if path == "/balance":
+                return {"balance": 12.5}
+            if path.startswith("/rag/collections/c1/files"):
+                return {"id": "f1"}
+            return {"data": []}
+    monkeypatch.setattr(binaryplat.BinaryPlat, "do_ambiente", classmethod(lambda cls, http=None: Plat()))
+    with factory()() as db:
+        b = db.query(Workspace).filter_by(slug="binary").one()
+        core = db.query(Workspace).filter_by(slug="core").one()
+        r = ia.executar(db, b, "dir@x", "binary_plat", {"acao": "rag_buscar", "argumentos": {"consulta": "preço", "colecoes": ["inventada"]}})
+        assert r["resultados"][0]["texto"].startswith("preço") and chamadas[-1][2]["collection_ids"] == ["c1"]
+        t = ia.Turno(anexos=[{"id": "a1", "nome": "notas.md", "texto": "Objeção comum: preço alto. Resposta: ROI."}])
+        assert ia.executar(db, b, "dir@x", "binary_plat", {"acao": "arquivo_adicionar", "argumentos": {"colecao": "objecoes", "anexo_id": "a1"}}, turno=t)["arquivo"] == "notas.md"
+        try:
+            ia.executar(db, core, "dir@x", "binary_plat", {"acao": "saldo"})
+            raise AssertionError("Core não pode mandar dados à plat")
+        except PermissionError:
+            pass
+        try:
+            ia_plat.validar_proposta(b, "agente_plat", {"objetivo": "pesquisar concorrentes na Irlanda", "usar_carteira": True})
+            raise AssertionError("carteira nunca")
+        except PermissionError:
+            pass
+        assert ia_plat.resumo(b)["saldo"] == {"balance": 12.5}
+
+        pedido = {}
+
+        def criar(**kw):
+            pedido.update(kw)
+            return NS(stop_reason="end_turn", content=[NS(type="text", text=_j.dumps({
+                "titulo": "Pix sem fricção", "gancho": "Seu cliente desiste no checkout?", "cenas": [
+                    {"segundos": 3, "narracao": "Gancho", "visual": "tela", "texto_tela": "3s"}] * 3,
+                "cta": "Fale com a gente", "legenda": "...", "hashtags": ["fintech"], "afirmacoes_a_checar": ["taxa de 20%"]}))])
+        monkeypatch.setattr(ia_video, "_client_factory", lambda: NS(beta=NS(messages=NS(create=criar))))
+        t = ia.Turno()
+        r = ia.executar(db, b, "dir@x", "roteiro_video", {"tema": "checkout pix", "formato": "reels", "duracao_s": 30}, turno=t)
+        assert pedido["model"] == "claude-opus-5-5" and t.artefatos[0]["tipo"] == "roteiro" and r["checar"] == ["taxa de 20%"]
+
+    # screening: WhatsApp Cloud + Brevo com respostas falsas; o resto sem chave
+    monkeypatch.setenv("BX_META_TOKEN", "tok-meta-teste-123456")
+    monkeypatch.setenv("BX_META_WABA_ID", "999")
+    monkeypatch.setenv("BX_BREVO_KEY", "brevo-teste-123456789")
+    monkeypatch.delenv("BX_CHATWOOT_TOKEN", raising=False)
+
+    def get(url, params=None, headers=None):
+        f = (params or {}).get("fields", "")
+        if url.endswith("/999") and f.startswith("analytics"):
+            d = {"analytics": {"data_points": [{"start": 1790823600, "end": 1793502000, "sent": 400, "delivered": 380}]}}
+        elif url.endswith("/999"):
+            d = {"id": "999", "name": "Binary XZ Europe"}
+        elif url.endswith("/message_templates"):
+            d = {"data": [{"name": "fintech_abertura_v3", "status": "APPROVED", "category": "MARKETING", "language": "pt_BR"}]}
+        elif url.endswith("/phone_numbers"):
+            d = {"data": [{"verified_name": "Binary XZ Europe", "quality_rating": "GREEN"}]}
+        elif "adaccounts" in url:
+            d = {"error": {"message": "Unsupported get request"}}
+        elif "brevo" in url:
+            d = {"campaigns": [{"name": "Agro OS - convite", "sentDate": "2026-10-01", "status": "sent",
+                                "statistics": {"globalStats": {"sent": 1000, "delivered": 980, "uniqueViews": 300, "uniqueClicks": 40}}}]}
+        else:
+            d = {}
+        return NS(status_code=200, json=lambda: d)
+    monkeypatch.setattr(scr, "_http_factory", lambda: NS(get=get))
+    monkeypatch.setattr(scr, "_chatwoot", lambda db, actor, dias: {})
+    monkeypatch.setattr(api_scr, "_sincrono", True)
+    c = app_client
+    login(c, "diretor@binaryxz.com")
+    assert c.post("/api/w/binary/screening/rodar", headers=H).status_code == 200
+    canais = {x["canal"]: x for x in c.get("/api/w/binary/screening").json()["canais"]}
+    assert canais["whatsapp_cloud"]["status"] == "ok" and canais["whatsapp_cloud"]["dados"]["contas"][0]["enviadas_12m"] == 400
+    assert canais["meta_ads"]["status"] == "sem_permissao" and canais["email_brevo"]["status"] == "ok"
+    assert canais["wati"]["status"] == "sem_chave"
+    fin = c.get("/api/w/binary/screening/vertical/fintech").json()["campanhas"]
+    agro = c.get("/api/w/binary/screening/vertical/agro").json()["campanhas"]
+    assert fin[0]["nome"] == "fintech_abertura_v3" and agro[0]["taxa_abertura"] == 0.3
+    assert "tok-meta" not in _j.dumps(canais) and "brevo-teste" not in _j.dumps(canais)
+    with factory()() as db:
+        core = db.query(Workspace).filter_by(slug="core").one()
+        assert not db.query(ScreeningCanal).filter_by(workspace_id=core.id, canal="email_brevo").count()
+
+
+def test_motor_binary_streaming_esconde_blocos():
+    import json as _j
+    from contextlib import contextmanager
+    from types import SimpleNamespace as NS
+    from bx import ia_geral as ia
+    partes = ["<think>vou ", "pensar</think>Olá, ", "vou ler o ", "panorama.\n<ferr", 'amenta>{"nome": "panorama", ', '"argumentos": {}}</ferramenta>']
+    linhas = [f"data: {_j.dumps({'choices': [{'delta': {'content': p}}]})}" for p in partes] + ["data: [DONE]"]
+
+    @contextmanager
+    def stream(method, url, headers, json):
+        assert json["stream"] is True and "Ferramentas" in json["messages"][0]["content"]
+        yield NS(status_code=200, iter_lines=lambda: iter(linhas))
+    m = ia.BinaryMotor(NS(base_url="https://plat/v1", key="k", http=NS(stream=stream)), "qwen3.6-binary-35b-a3b")
+    eventos = []
+    r = ia._chamar(m, dict(system="s", messages=[{"role": "user", "content": "oi"}], max_tokens=100), eventos.append)
+    texto = "".join(e["d"] for e in eventos if e["t"] == "texto")
+    assert texto.strip() == "Olá, vou ler o panorama.", texto
+    assert r.stop_reason == "tool_use" and r.content[-1].name == "panorama"

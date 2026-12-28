@@ -59,11 +59,16 @@ async def importar(arquivo: UploadFile = File(...), user: User = Depends(_super)
         raise HTTPException(422, "não consegui ler o arquivo")
     http = _http_factory() if _http_factory else httpx.Client(timeout=15)
     resultado = {}
-    for nome, valores in achados.items():
-        bom = next((v for v in valores if cofre.validar(nome, v, http)), None)
+    for nome, valores in sorted(achados.items(), key=lambda x: x[0] != "wati_url"):   # URL antes do token que a usa
+        testes = [(v, cofre.validar(nome, v, http, achados)) for v in valores]
+        bom = next((v for v, ok in testes if ok), None)
+        sem_teste = all(ok is None for _, ok in testes)
+        if bom is None and sem_teste:
+            bom = valores[0]   # sem como testar: guarda o primeiro, marcado como não testado
         if bom:
             cofre.definir(nome, bom)
-            audit(db, user.email, "cofre.importado", target=nome, detail={"candidatos": len(valores)})
-        resultado[nome] = {"encontrados": len(valores), "guardado": bool(bom)}
+            cofre.marcar_teste(nome, None if sem_teste else True)
+            audit(db, user.email, "cofre.importado", target=nome, detail={"candidatos": len(valores), "testado": not sem_teste})
+        resultado[nome] = {"encontrados": len(valores), "guardado": bool(bom), "testado": None if sem_teste else bool(bom)}
     db.commit()
     return {"resultado": resultado, "itens": cofre.estado()}

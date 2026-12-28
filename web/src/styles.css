@@ -338,3 +338,7 @@ textarea.code { font-family: var(--mono); font-size: 13px; line-height: 1.6; min
 .iatools.ao-vivo span { padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; animation: hero-enter .4s var(--ease) both; }
 .iatools.ao-vivo span.bad { color: var(--bad); }
 .iacursor .md > p:last-child::after { content: "▍"; color: var(--mint); margin-left: 2px; animation: iapulse 1s infinite; }
+.iaroteiro { margin: 10px 0 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel-2, rgba(255,255,255,.03)); }
+.iaroteiro .iacardtopo { display: flex; justify-content: space-between; gap: 8px; align-items: center; margin-bottom: 8px; }
+.iaroteiro ol { margin: 8px 0; padding-left: 20px; display: grid; gap: 8px; }
+.iaroteiro .eyebrow { display: inline; margin-right: 6px; }

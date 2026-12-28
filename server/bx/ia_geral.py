@@ -10,9 +10,11 @@ A chave da Anthropic fica no cofre do servidor (anthropic_key).
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
+from types import SimpleNamespace
 from typing import Any, Callable
 
 from sqlalchemy import select
@@ -47,14 +49,23 @@ Como trabalhar:
 - Cada frente do executor é uma IA (executor) com um modelo da Binary plat. Você pode listar executores e modelos,
   e PROPOR trocar o modelo de um executor ou treinar um executor novo na Forja do Polímata (com o prompt e os
   aprendizados dele). Propostas viram um cartão de aprovação: só acontecem quando o dono clica em Aprovar.
+- A Binary plat (binary_plat) é a sua casa de modelos: saldo, modelos obliterados, prompts salvos, base de
+  conhecimento (RAG: coleções, arquivos, busca) e presets. Antes de opinar sobre o que já sabemos, busque na base
+  (rag_buscar). Guarde na base o que o dono mandar guardar (arquivo_adicionar, inclusive anexos). Para instalar
+  preset ou rodar o agente da plat, use propor.
 - Anexos do dono chegam como documentos na mensagem. Um anexo que é pacote de conhecimento (JSON com "verticais")
   pode ser aplicado com a proposta aplicar_pacote.
+- Canais e campanhas anteriores: use screening (ver) antes de opinar sobre disparos, modelos de WhatsApp, anúncios,
+  e-mail ou agenda. Compare campanhas por taxa e amostra.
+- Vídeos: o roteiro é sempre do Opus (roteiro_video). Leia antes a vertical e os aprendizados e passe os fatos em
+  contexto. Publicar continua sendo decisão do dono na Fábrica.
 - Quando comparar números (taxas, metas, países, versões), mostre um gráfico com a ferramenta grafico.
 - Escreva em markdown curto: títulos pequenos, listas, tabelas quando ajudar.
 - Mensagens que começam com ⟦sistema⟧ são avisos do sistema (ex.: o dono aprovou ou recusou uma proposta).
 - Ao terminar, diga em poucas linhas o que fez e o que ficou para o dono decidir."""
 
-ACOES_PROPOSTAS = ("trocar_modelo_executor", "treinar_executor", "aplicar_pacote", "criar_ia_polimata")
+ACOES_PROPOSTAS = ("trocar_modelo_executor", "treinar_executor", "aplicar_pacote", "criar_ia_polimata",
+                   "instalar_preset_plat", "agente_plat")
 LEITURAS_POLIMATA = ("status", "listar_ias", "ver_pipeline", "forja_status", "listar_modelos")
 NOTA = "⟦sistema⟧ "
 
@@ -103,7 +114,8 @@ FERRAMENTAS: list[dict] = [
                                                         "argumentos": {"type": "object"}}, "required": ["ferramenta"]}},
     {"name": "propor", "description": "Propõe ao dono uma ação que precisa de aprovação (aparece como cartão com Aprovar/Recusar). "
      "trocar_modelo_executor {atuacao, modelo}; treinar_executor {atuacao, modelo_base?, objetivo, n?}; "
-     "aplicar_pacote {anexo_id}; criar_ia_polimata {nome, ideia}.",
+     "aplicar_pacote {anexo_id}; criar_ia_polimata {nome, ideia}; instalar_preset_plat {slug}; "
+     "agente_plat {objetivo, modelo?, max_passos?, usar_conectores?, usar_navegador?} (agente da Binary plat; carteira nunca).",
      "input_schema": {"type": "object", "properties": {
          "acao": {"type": "string", "enum": list(ACOES_PROPOSTAS)}, "argumentos": {"type": "object"},
          "resumo": {"type": "string", "description": "uma frase do que vai acontecer e por quê"}},
@@ -115,9 +127,184 @@ class IAIndisponivel(RuntimeError):
     pass
 
 
-def _client():
+def motor(ws: Workspace) -> str:
+    from bx.settings import get_settings
+    s = get_settings()
+    permitidos = {x.strip() for x in s.ia_geral_binary_workspaces.split(",") if x.strip()}
+    return "binary" if s.ia_geral_motor == "binary" and ws.slug in permitidos else "anthropic"
+
+
+def nome_modelo(ws: Workspace) -> str:
+    from bx.settings import get_settings
+    return get_settings().ia_geral_binary_modelo if motor(ws) == "binary" else MODELO
+
+
+# ------------------------------------------------------------------ motor Binary (modelo obliterado, ferramentas por texto)
+_FERR_RE = re.compile(r"<ferramenta>\s*(\{.*?\})\s*</ferramenta>", re.S)
+_THINK_RE = re.compile(r"<think>.*?</think>", re.S)
+
+
+class _Bloco(SimpleNamespace):
+    pass
+
+
+def _catalogo() -> str:
+    linhas = []
+    for f in FERRAMENTAS:
+        props = (f.get("input_schema") or {}).get("properties") or {}
+        req = set((f.get("input_schema") or {}).get("required") or [])
+        args = ", ".join(f"{k}{'' if k in req else '?'}: {v.get('type', 'any')}" + (f" ({'|'.join(map(str, v['enum']))})" if v.get("enum") else "")
+                         for k, v in props.items())
+        linhas.append(f"- {f['name']} {{{args}}}: {f.get('description', '')}")
+    return "\n".join(linhas)
+
+
+PROTOCOLO = """
+
+## Como usar ferramentas (obrigatório)
+Para usar uma ferramenta, escreva um bloco exatamente assim, com JSON válido:
+<ferramenta>{"nome": "NOME", "argumentos": {...}}</ferramenta>
+Pode pôr vários blocos numa resposta. Quando escrever blocos, não escreva mais nada: espere os resultados, que chegam
+na próxima mensagem como "Resultado de NOME". Só responda ao dono (sem blocos) quando já tiver os dados.
+Nunca invente números: use as ferramentas. Ações de risco só por `propor`; o dono aprova na tela.
+
+## Ferramentas
+"""
+
+
+class BinaryMotor:
+    """Faz o modelo da Binary plat parecer o cliente da Anthropic para o laço de `conversar`."""
+
+    def __init__(self, plat, modelo: str):
+        self.plat, self.modelo = plat, modelo
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self.create, stream=self.stream))
+
+    @staticmethod
+    def _txt(conteudo) -> str:
+        if isinstance(conteudo, str):
+            return conteudo
+        partes = []
+        for b in conteudo or []:
+            t = b.get("type")
+            if t == "text":
+                partes.append(b["text"])
+            elif t == "tool_use":
+                partes.append("<ferramenta>" + json.dumps({"nome": b["name"], "argumentos": b.get("input") or {}}, ensure_ascii=False) + "</ferramenta>")
+            elif t == "tool_result":
+                c = b.get("content")
+                c = c if isinstance(c, str) else BinaryMotor._txt(c)
+                partes.append(f"Resultado de {b.get('_nome', 'ferramenta')}{' (ERRO)' if b.get('is_error') else ''}:\n{c}")
+            elif t == "document":
+                src = b.get("source") or {}
+                if src.get("type") == "text":
+                    partes.append(f"[anexo {b.get('title', '')}]\n{src.get('data', '')}")
+                else:
+                    partes.append(f"[anexo {b.get('title', '')}: PDF que este modelo não lê; peça um .txt/.csv]")
+            elif t == "image":
+                partes.append("[imagem anexada: este modelo não vê imagens]")
+        return "\n\n".join(partes)
+
+    def _corpo(self, system, messages, max_tokens) -> dict:
+        from bx.executor.binaryplat import mascarar
+        sis = "".join(b["text"] for b in system) if isinstance(system, list) else system
+        nomes = {}
+        out = [{"role": "system", "content": sis + PROTOCOLO + _catalogo()}]
+        for m in messages:
+            if m["role"] == "assistant" and isinstance(m["content"], list):
+                for b in m["content"]:
+                    if b.get("type") == "tool_use":
+                        nomes[b["id"]] = b["name"]
+            conteudo = m["content"]
+            if isinstance(conteudo, list):
+                conteudo = [dict(b, _nome=nomes.get(b.get("tool_use_id"), "ferramenta")) if b.get("type") == "tool_result" else b for b in conteudo]
+            texto = self._txt(conteudo)
+            out.append({"role": m["role"], "content": mascarar(texto) if m["role"] == "user" else texto})
+        return {"model": self.modelo, "max_tokens": min(max_tokens, 8000), "include_reasoning": False, "messages": out}
+
+    @staticmethod
+    def _resposta(bruto: str):
+        bruto = _THINK_RE.sub("", bruto).strip()
+        pedidos = []
+        for m in _FERR_RE.finditer(bruto):
+            try:
+                j = json.loads(m.group(1))
+                pedidos.append(_Bloco(type="tool_use", id=f"bx_{uuid.uuid4().hex[:12]}", name=str(j.get("nome") or j.get("name") or ""),
+                                      input=j.get("argumentos") or j.get("arguments") or {}))
+            except (json.JSONDecodeError, AttributeError):
+                continue
+        texto = _FERR_RE.sub("", bruto).strip()
+        if pedidos:
+            return SimpleNamespace(content=([_Bloco(type="text", text=texto)] if texto else []) + pedidos, stop_reason="tool_use")
+        return SimpleNamespace(content=[_Bloco(type="text", text=texto or bruto)], stop_reason="end_turn")
+
+    def stream(self, *, system, messages, max_tokens=16000, **_):
+        """Streaming (SSE da plat) com a mesma cara do da Anthropic: eventos `text` sem os blocos de ferramenta
+        nem o <think>, e get_final_message() no fim."""
+        motor = self
+
+        class _St:
+            def __enter__(self):
+                self.bruto = ""
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def __iter__(self):
+                corpo = motor._corpo(system, messages, max_tokens) | {"stream": True}
+                url = f"{motor.plat.base_url}/chat/completions"
+                hdr = {"Authorization": f"Bearer {motor.plat.key}", "x-api-key": motor.plat.key}
+                enviado = 0
+                with motor.plat.http.stream("POST", url, headers=hdr, json=corpo) as r:
+                    if r.status_code >= 400:
+                        r.read()
+                        raise RuntimeError(f"Binary plat HTTP {r.status_code}")
+                    for linha in r.iter_lines():
+                        if not linha.startswith("data:"):
+                            continue
+                        dado = linha[5:].strip()
+                        if dado == "[DONE]":
+                            break
+                        try:
+                            delta = (json.loads(dado)["choices"][0].get("delta") or {}).get("content") or ""
+                        except (ValueError, KeyError, IndexError):
+                            continue
+                        self.bruto += delta
+                        visivel = _THINK_RE.sub("", self.bruto)
+                        if "<think>" in visivel:                       # pensamento aberto: não mostra
+                            visivel = visivel[:visivel.index("<think>")]
+                        visivel = _FERR_RE.sub("", visivel)
+                        if "<ferramenta" in visivel:                   # bloco de ferramenta em andamento
+                            visivel = visivel[:visivel.index("<ferramenta")]
+                        corte = visivel.rfind("<")
+                        if corte >= 0 and corte > len(visivel) - 12 and ">" not in visivel[corte:]:
+                            visivel = visivel[:corte]                  # pode ser o começo de uma tag
+                        visivel = visivel.lstrip()
+                        if len(visivel) > enviado:
+                            yield SimpleNamespace(type="text", text=visivel[enviado:], replayed=False)
+                            enviado = len(visivel)
+
+            def get_final_message(self):
+                if not self.bruto.strip():   # formato de stream inesperado: refaz sem stream em vez de responder vazio
+                    return motor.create(system=system, messages=messages, max_tokens=max_tokens)
+                return motor._resposta(self.bruto)
+        return _St()
+
+    def create(self, *, system, messages, max_tokens=16000, **_):
+        d = self.plat._req("POST", "/chat/completions", json=self._corpo(system, messages, max_tokens) | {"stream": False})
+        return self._resposta(d["choices"][0]["message"].get("content") or "")
+
+
+def _client(ws: Workspace | None = None):
     if _client_factory:
         return _client_factory()
+    if ws is not None and motor(ws) == "binary":
+        from bx.executor.binaryplat import BinaryPlat
+        from bx.settings import get_settings
+        plat = BinaryPlat.do_ambiente()
+        if plat is None:
+            raise IAIndisponivel("chave da Binary plat não está no cofre (Integrações > Cofre do servidor)")
+        return BinaryMotor(plat, get_settings().ia_geral_binary_modelo)
     chave = cofre.get("anthropic_key")
     if not chave:
         raise IAIndisponivel("chave da Anthropic não está no cofre (Integrações > Cofre do servidor)")
@@ -131,6 +318,15 @@ def _vert(db: Db, ws: Workspace, code: str) -> Vertical:
     if v is None:
         raise ValueError(f"vertical '{code}' não existe neste workspace")
     return v
+
+from bx import ia_plat, ia_video  # noqa: E402
+FERRAMENTAS.insert(-1, ia_plat.FERRAMENTA)
+FERRAMENTAS.insert(-1, ia_video.FERRAMENTA)
+FERRAMENTAS.insert(-1, {"name": "screening", "description": "Screening dos canais (Chatwoot, WhatsApp Cloud, anúncios Meta, WATI, "
+                     "e-mail Brevo, agenda Calendly, CRM Twenty): acao ver {canal?} devolve números, campanhas anteriores e "
+                     "achados; acao rodar {canal?} coleta de novo em segundo plano (só leitura, nada é enviado).",
+                     "input_schema": {"type": "object", "properties": {"acao": {"type": "string", "enum": ["ver", "rodar"]},
+                                                                       "canal": {"type": "string"}}, "required": ["acao"]}})
 
 
 def executar(db: Db, ws: Workspace, actor: str, nome: str, a: dict, role: str | None = None,
@@ -150,6 +346,33 @@ def executar(db: Db, ws: Workspace, actor: str, nome: str, a: dict, role: str | 
         return {"mostrado": True}
     if nome == "executores":
         return executores(db, ws)
+    if nome == "roteiro_video":
+        art = ia_video.roteiro(a)
+        turno.artefatos.append(art)
+        return {"mostrado": True, "titulo": art["titulo"], "cenas": len(art["cenas"]), "checar": art["checar"],
+                "aviso": "roteiro feito com o Opus; publicar exige o aprovado do dono na Fábrica"}
+    if nome == "screening":
+        from bx import screening as scr
+        if a.get("acao") == "rodar":
+            if role not in ("admin", "director"):
+                raise PermissionError("rodar o screening é de admin/diretor")
+            import threading as _th
+            from bx.db.session import factory as _f
+
+            def _job(canal=a.get("canal")):
+                with _f()() as d2:
+                    try:
+                        scr.rodar(d2, actor, so=canal)
+                    except RuntimeError:
+                        pass
+            _th.Thread(target=_job, daemon=True).start()
+            return {"iniciado": True, "aviso": "leva alguns minutos; peça 'ver' depois"}
+        canais = scr.listar(db, ws)
+        if a.get("canal"):
+            canais = [c for c in canais if c["canal"] == a["canal"]]
+        return [{**c, "dados": _curto(c["dados"])} for c in canais]
+    if nome == "binary_plat":
+        return ia_plat.executar(ws, str(a.get("acao")), dict(a.get("argumentos") or {}), turno.anexos)
     if nome == "modelos_disponiveis":
         return modelos_disponiveis(db, ws, role, actor)
     if nome == "polimata":
@@ -238,6 +461,15 @@ def executar(db: Db, ws: Workspace, actor: str, nome: str, a: dict, role: str | 
     raise ValueError(f"ferramenta desconhecida: {nome}")
 
 
+def _curto(d, n: int = 40):
+    """Corta listas longas para caber no contexto do modelo."""
+    if isinstance(d, dict):
+        return {k: _curto(v, n) for k, v in d.items()}
+    if isinstance(d, list):
+        return [_curto(x, n) for x in d[:n]] + ([f"... +{len(d) - n}"] if len(d) > n else [])
+    return d
+
+
 # ------------------------------------------------------------------ executores, modelos, propostas
 @dataclass
 class Turno:
@@ -324,6 +556,8 @@ def _validar_proposta(db: Db, ws: Workspace, acao: str, args: dict, turno: Turno
             raise ValueError("anexo não é um pacote de conhecimento desta conversa")
     if acao == "criar_ia_polimata" and len(str(args.get("ideia", ""))) < 10:
         raise ValueError("descreva a ideia da IA")
+    if acao in ia_plat.PROPOSTAS:
+        ia_plat.validar_proposta(ws, acao, args)
 
 
 def _sistema_do_executor(db: Db, ws: Workspace, a: dict) -> str:
@@ -352,6 +586,10 @@ def aprovar(db: Db, ws: Workspace, actor: str, role: str | None, art: dict, anex
         ex.salvar_config(db, ws, modelos=cfg)
         audit(db, actor, "executor.modelo", workspace_id=ws.id, target=args["atuacao"], detail={"antes": anterior, "agora": atual["modelo"]})
         return {"executor": args["atuacao"], "antes": anterior, "agora": atual["modelo"]}
+    if acao in ia_plat.PROPOSTAS:
+        r = ia_plat.aprovar(ws, acao, args)
+        audit(db, actor, f"ia_geral.{acao}", workspace_id=ws.id, detail={k: v for k, v in args.items() if k != "objetivo"})
+        return r
     from bx.api import ai as api_ai
     if acao == "treinar_executor":
         a = _atuacao(ws, args["atuacao"])
@@ -428,6 +666,8 @@ def ler_anexo(nome: str, dados: bytes) -> tuple[dict, dict]:
                 pass
     else:
         raise ValueError(f"{nome}: tipo de arquivo não suportado")
+    if meta["tipo"] in ("texto", "planilha", "zip"):
+        meta["texto"] = texto[:MAX_TEXTO]   # para subir à base da plat (arquivo_adicionar); nunca sai na API
     if meta["tipo"] == "pacote":
         texto = f"(pacote de conhecimento, anexo_id={meta['id']})\n" + texto
     return {"type": "document", "title": nome[:160], "source": {"type": "text", "media_type": "text/plain",
@@ -436,7 +676,9 @@ def ler_anexo(nome: str, dados: bytes) -> tuple[dict, dict]:
 
 # ------------------------------------------------------------------ conversa
 def _bloco(b) -> dict:
-    return b.model_dump(exclude_none=True) if hasattr(b, "model_dump") else dict(b)
+    if hasattr(b, "model_dump"):
+        return b.model_dump(exclude_none=True)
+    return dict(vars(b)) if isinstance(b, SimpleNamespace) else dict(b)
 
 
 def _eco(blocos: list[dict]) -> list[dict]:
@@ -451,8 +693,16 @@ def _eco(blocos: list[dict]) -> list[dict]:
 
 def _chamar(client, kw: dict, emit: Callable[[dict], None] | None):
     """Com `emit`, usa streaming e repassa o texto aos pedaços; sem, chamada simples."""
-    if emit is None or not hasattr(client.beta.messages, "stream"):
+    if emit is None:
         return client.beta.messages.create(**kw)
+    if not hasattr(client.beta.messages, "stream"):   # motor sem streaming (Binary): o texto sai inteiro no fim da etapa
+        emit({"t": "etapa"})
+        r = client.beta.messages.create(**kw)
+        if r.stop_reason != "tool_use":
+            t = "".join(getattr(b, "text", "") for b in r.content if getattr(b, "type", None) == "text")
+            if t:
+                emit({"t": "texto", "d": t})
+        return r
     emit({"t": "etapa"})
     with client.beta.messages.stream(**kw) as st:
         for ev in st:
@@ -465,7 +715,7 @@ def conversar(db: Db, ws: Workspace, actor: str, historico: list[dict], texto: s
               turno: Turno | None = None, anexos: list[dict] | None = None, notas: list[str] | None = None,
               emit: Callable[[dict], None] | None = None) -> tuple[list[dict], str, list[dict]]:
     """Um turno do dono. Devolve (histórico novo, resposta em texto, ações executadas). Gráficos e propostas vão em `turno`."""
-    client = _client()
+    client = _client(ws)
     turno = turno or Turno()
     conteudo: Any = texto
     if anexos or notas:

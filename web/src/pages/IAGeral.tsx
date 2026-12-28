@@ -8,7 +8,9 @@ type Msg = { de: string; texto: string; turno: number; anexos?: string[] };
 type Acao = { ferramenta: string; entrada: Record<string, unknown>; ok: boolean; erro?: string; turno?: number };
 type Serie = { nome: string; pontos: { x: string; y: number }[] };
 type Art = {
-  id: string; tipo: "grafico" | "aprovacao"; turno: number;
+  id: string; tipo: "grafico" | "aprovacao" | "roteiro"; turno: number;
+  modelo?: string; formato?: string; gancho?: string; cta?: string; legenda?: string; hashtags?: string[]; checar?: string[];
+  cenas?: { segundos: number; narracao: string; visual: string; texto_tela: string }[];
   titulo?: string; grafico?: "barra" | "linha"; unidade?: string; series?: Serie[];
   acao?: string; argumentos?: Record<string, unknown>; resumo?: string; status?: string; resultado?: unknown; erro?: string;
 };
@@ -18,16 +20,20 @@ const NOMES: Record<string, string> = {
   criar_meta: "ajustou uma meta", registrar_instrucao: "registrou instrução", orquestrar: "acionou a orquestradora",
   reunioes_a_partir: "definiu a data das reuniões", grafico: "desenhou um gráfico", executores: "leu os executores",
   modelos_disponiveis: "leu os modelos", polimata: "consultou o Polímata", propor: "fez uma proposta",
+  binary_plat: "usou a Binary plat", roteiro_video: "escreveu um roteiro (Opus)",
 };
 const ACOES: Record<string, string> = {
   trocar_modelo_executor: "Trocar o modelo de um executor", treinar_executor: "Treinar executor na Forja (Polímata)",
   aplicar_pacote: "Aplicar pacote de conhecimento", criar_ia_polimata: "Criar IA no Polímata",
+  instalar_preset_plat: "Instalar preset na Binary plat", agente_plat: "Rodar o agente da Binary plat",
 };
 const SUGESTOES = [
   "Como está cada vertical e cada país? Mostra num gráfico onde a conversão é melhor e pior.",
   "Lista os executores, o modelo de cada um e o que poderia ser treinado no Polímata.",
   "Qual versão de mensagem converte mais em cada frente, e com que amostra?",
   "Propõe treinar o SDR da Fintech com os aprendizados dos estudos.",
+  "O que a base da Binary plat sabe sobre objeções de preço? Guarda este anexo na base.",
+  "Escreve um roteiro de Reels de 30s da Fintech com os números que funcionaram.",
 ];
 const CORES = ["var(--mint)", "#7fb6ff", "#f2c94c", "#ef8a62", "#b28dff", "#5fd4c4", "#d9d9d9", "#ff7aa8"];
 
@@ -130,6 +136,28 @@ function Grafico({ a }: { a: Art }) {
 }
 
 // ---------------------------------------------------------------- cartão de aprovação
+function Roteiro({ a }: { a: Art }) {
+  return (
+    <div className="iacard iaroteiro">
+      <div className="iacardtopo"><strong>{a.titulo}</strong><Badge v={`${a.formato ?? "vídeo"} · ${a.modelo ?? "opus"}`} kind="neutral" /></div>
+      {a.gancho && <p><span className="eyebrow">gancho</span> {a.gancho}</p>}
+      <ol>{(a.cenas ?? []).map((c, i) => (
+        <li key={i}><span className="mono small">{c.segundos}s</span> {c.narracao}
+          <div className="small muted">🎬 {c.visual}{c.texto_tela ? ` · na tela: “${c.texto_tela}”` : ""}</div></li>))}</ol>
+      {a.cta && <p><span className="eyebrow">cta</span> {a.cta}</p>}
+      {a.legenda && <details><summary>Legenda e hashtags</summary><p className="small">{a.legenda}</p>
+        <p className="small muted">{(a.hashtags ?? []).map((h) => (h.startsWith("#") ? h : `#${h}`)).join(" ")}</p></details>}
+      {!!a.checar?.length && <div className="notice small">Checar antes de publicar: {a.checar.join(" · ")}</div>}
+    </div>
+  );
+}
+
+function Artefato({ a, decidir, travado }: { a: Art; decidir: (id: string, d: "aprovar" | "recusar") => Promise<void>; travado?: boolean }) {
+  if (a.tipo === "grafico") return <Grafico a={a} />;
+  if (a.tipo === "roteiro") return <Roteiro a={a} />;
+  return <Aprovacao a={a} decidir={decidir} travado={travado} />;
+}
+
 function Aprovacao({ a, decidir, travado }: { a: Art; decidir: (id: string, d: "aprovar" | "recusar") => Promise<void>; travado?: boolean }) {
   const [busy, setBusy] = useState(false);
   const kind = a.status === "aprovada" ? "ok" : a.status === "recusada" ? "muted" : a.status === "falhou" ? "bad" : "warn";
@@ -238,7 +266,7 @@ export default function IAGeral() {
             <div className="small muted">comanda verticais, executores, metas, Polímata e conhecimento; ações de risco viram aprovação</div></div>
           {pendentes > 0 && <Badge v={`${pendentes} aguardando você`} kind="warn" />}
         </header>
-        {q.data && !q.data.configurada && <div className="notice">Falta a chave da Anthropic no cofre (Integrações › Cofre do servidor).</div>}
+        {q.data && !q.data.configurada && <div className="notice">Falta a chave do modelo no cofre ({q.data.modelo.startsWith("claude") ? "Anthropic" : "Binary plat"}) — Integrações › Cofre do servidor.</div>}
         <div className="iafeed">
           {!msgs.length && (
             <div className="iavazio">
@@ -258,8 +286,7 @@ export default function IAGeral() {
                       <details className="iatools"><summary>Usou {usadas.length} ferramenta{usadas.length > 1 ? "s" : ""}{usadas.some((a) => !a.ok) ? " · algumas recusadas" : ""}</summary>
                         <ul>{usadas.map((a, j) => <li key={j} className={a.ok ? "" : "bad"}>{NOMES[a.ferramenta] ?? a.ferramenta}{a.ok ? "" : ` — recusado: ${a.erro}`}</li>)}</ul></details>)}
                     <Md texto={m.texto} />
-                    {fimTurno && arts.filter((a) => a.turno === m.turno).map((a) => a.tipo === "grafico"
-                      ? <Grafico key={a.id} a={a} /> : <Aprovacao key={a.id} a={a} decidir={decidir} />)}
+                    {fimTurno && arts.filter((a) => a.turno === m.turno).map((a) => <Artefato key={a.id} a={a} decidir={decidir} />)}
                   </>}
               </div>
             );
@@ -268,7 +295,7 @@ export default function IAGeral() {
             <div className="iamsg ia" aria-live="polite">
               {vivo.acoes.length > 0 && <div className="iatools ao-vivo">{vivo.acoes.map((a, j) => <span key={j} className={a.ok ? "" : "bad"}>⚙ {NOMES[a.ferramenta] ?? a.ferramenta}{a.ok ? "" : " (recusado)"}</span>)}</div>}
               {vivo.texto && <div className="iacursor"><Md texto={vivo.texto} /></div>}
-              {vivo.arts.map((a) => a.tipo === "grafico" ? <Grafico key={a.id} a={a} /> : <Aprovacao key={a.id} a={a} decidir={decidir} travado />)}
+              {vivo.arts.map((a) => <Artefato key={a.id} a={a} decidir={decidir} travado />)}
               {(!vivo.texto || vivo.usando) && <div className="iapensando"><i /><i /><i /> {vivo.usando ? "usando as ferramentas" : "pensando"} · {seg}s</div>}
             </div>)}
           {err && <ErrorBox e={err} />}

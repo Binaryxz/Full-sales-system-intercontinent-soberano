@@ -21,6 +21,57 @@ NOMES = {
     "anthropic_key": "Anthropic · chave da API (IA Geral com Opus 5.5)",
 }
 SEGREDOS = {"binary_plat_key", "polimata_token", "chatwoot_token", "meta_token", "anthropic_key"}
+
+# Demais chaves dos handoffs: (variáveis que aparecem nos documentos, nome no cofre, rótulo, é segredo?).
+# Segredos de infraestrutura interna dos outros sistemas (senha de Postgres/ClickHouse/Grafana/Langfuse, NEXTAUTH,
+# ENCRYPTION_KEY, DATABASE_URL) ficam de fora de propósito: não servem ao bxsales e só aumentariam o risco.
+EXTRAS = [
+    (("WATI_API_TOKEN",), "wati_token", "WATI · token da API (WhatsApp)", True),
+    (("WATI_API_HOST", "WATI_API_URL"), "wati_url", "WATI · URL da API", False),
+    (("META_AD_ACCOUNT_ID",), "meta_ad_account", "Meta · conta de anúncios (act_…)", False),
+    (("META_WABA_ID",), "meta_waba_id", "Meta · WhatsApp Business Account ID", False),
+    (("META_PHONE_NUMBER_ID",), "meta_phone_id", "Meta · Phone Number ID", False),
+    (("META_APP_ID",), "meta_app_id", "Meta · App ID", False),
+    (("META_APP_SECRET",), "meta_app_secret", "Meta · App Secret", True),
+    (("META_VERIFY_TOKEN",), "meta_verify_token", "Meta · token de verificação do webhook", True),
+    (("CHATWOOT_ACCOUNT_ID",), "chatwoot_conta", "Chatwoot · conta principal", False),
+    (("TWENTY_API_KEY", "TWENTY_API_TOKEN", "CRM_API_TOKEN"), "twenty_key", "Twenty CRM · chave da API", True),
+    (("TWENTY_URL", "TWENTY_BASE_URL", "CRM_BASE_URL"), "twenty_url", "Twenty CRM · URL", False),
+    (("SMTP_HOST",), "smtp_host", "E-mail · servidor SMTP", False),
+    (("SMTP_USER",), "smtp_user", "E-mail · usuário SMTP", False),
+    (("SMTP_PASSWORD",), "smtp_senha", "E-mail · senha SMTP", True),
+    (("IMAP_HOST",), "imap_host", "E-mail · servidor IMAP", False),
+    (("IMAP_USER",), "imap_user", "E-mail · usuário IMAP", False),
+    (("IMAP_PASSWORD",), "imap_senha", "E-mail · senha IMAP", True),
+    (("ZOHO_CLIENT_ID",), "zoho_client_id", "Zoho · client ID", False),
+    (("ZOHO_CLIENT_SECRET",), "zoho_client_secret", "Zoho · client secret", True),
+    (("ZOHO_REFRESH_TOKEN",), "zoho_refresh_token", "Zoho · refresh token", True),
+    (("ZOHO_ACCOUNT_ID",), "zoho_conta", "Zoho · conta", False),
+    (("BREVO_API_KEY",), "brevo_key", "Brevo · chave da API (e-mail)", True),
+    (("ELEVENLABS_API_KEY",), "elevenlabs_key", "ElevenLabs · chave da API (voz dos vídeos)", True),
+    (("UPLOAD_POST_API_KEY",), "upload_post_key", "Upload-Post · chave (publicação social)", True),
+    (("APIFY_TOKEN",), "apify_token", "Apify · token (coleta)", True),
+    (("APOLLO_API_KEY",), "apollo_key", "Apollo · chave (prospecção)", True),
+    (("SERPAPI_KEY",), "serpapi_key", "SerpAPI · chave (busca)", True),
+    (("COMPANIES_HOUSE_API_KEY",), "companies_house_key", "Companies House · chave (UK)", True),
+    (("FCA_API_KEY",), "fca_key", "FCA · chave (UK)", True),
+    (("OPENCORPORATES_API_TOKEN",), "opencorporates_token", "OpenCorporates · token", True),
+    (("UNIPILE_API_KEY",), "unipile_key", "Unipile · chave (LinkedIn)", True),
+    (("UNIPILE_ACCOUNT_ID",), "unipile_conta", "Unipile · conta", False),
+    (("CALCOM_API_KEY",), "calcom_key", "Cal.com · chave (agenda)", True),
+    (("CALENDLY_TOKEN",), "calendly_token", "Calendly · token (agenda)", True),
+    (("EVO_KEY",), "evolution_key", "Evolution API · chave (WhatsApp)", True),
+    (("EVO_URL",), "evolution_url", "Evolution API · URL", False),
+    (("S3_ACCESS_KEY",), "s3_access_key", "S3 · access key (mídia)", True),
+    (("S3_SECRET_KEY",), "s3_secret_key", "S3 · secret key (mídia)", True),
+    (("STUDIO_YT_CLIENT_ID",), "youtube_client_id", "YouTube · client ID", False),
+    (("STUDIO_YT_CLIENT_SECRET",), "youtube_client_secret", "YouTube · client secret", True),
+    (("OMNICHANNEL_API_TOKEN",), "omnichannel_token", "Omnichannel · token", True),
+]
+for _envs, _nome, _rot, _seg in EXTRAS:
+    NOMES[_nome] = _rot
+    if _seg:
+        SEGREDOS.add(_nome)
 _lock = threading.Lock()
 
 
@@ -70,7 +121,7 @@ def estado() -> list[dict]:
         env = bool(os.environ.get("BX_" + nome.upper()))
         v = os.environ.get("BX_" + nome.upper()) or d.get(nome)
         item = {"nome": nome, "rotulo": rotulo, "definido": bool(v), "origem": "ambiente" if env else ("cofre" if v else None),
-                "segredo": nome in SEGREDOS}
+                "segredo": nome in SEGREDOS, "testado": (d.get("_testado") or {}).get(nome)}
         if v and nome not in SEGREDOS:
             item["valor"] = v   # URLs não são segredo
         out.append(item)
@@ -90,7 +141,10 @@ import io as _io
 
 MAPA = {"CHATWOOT_API_TOKEN": "chatwoot_token", "CHATWOOT_TOKEN": "chatwoot_token", "META_ACCESS_TOKEN": "meta_token",
         "GRAPH_API_TOKEN": "meta_token", "WHATSAPP_TOKEN": "meta_token", "ANTHROPIC_API_KEY": "anthropic_key"}
-_LINHA = _re.compile(r"\b(" + "|".join(MAPA) + r")\b\s*[=:]\s*[\"']?([A-Za-z0-9_\-\.]{12,})")
+for _envs, _nome, _rot, _seg in EXTRAS:
+    for _e in _envs:
+        MAPA[_e] = _nome
+_LINHA = _re.compile(r"\b(" + "|".join(sorted(MAPA, key=len, reverse=True)) + r")\b\s*[=:]\s*[\"']?([^\s\"'`#,;]{3,400})")
 _FALSOS = ("xxx", "changeme", "seu_token", "your_", "example", "placeholder")
 
 
@@ -107,7 +161,9 @@ def candidatos(nome: str, dados: bytes) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     for t in textos:
         for chave, valor in _LINHA.findall(t):
-            if any(f in valor.lower() for f in _FALSOS):
+            nome_c = MAPA[chave]
+            if any(f in valor.lower() for f in _FALSOS) or valor.startswith(("$", "<", "{")) or \
+                    "}" in valor or (nome_c in SEGREDOS and (len(valor) < 16 or not any(c.isdigit() for c in valor))):
                 continue
             lst = out.setdefault(MAPA[chave], [])
             if valor not in lst:
@@ -115,9 +171,15 @@ def candidatos(nome: str, dados: bytes) -> dict[str, list[str]]:
     return out
 
 
-def validar(nome: str, valor: str, http) -> bool:
-    """Testa o token no serviço antes de guardar (falha fechado: erro de rede conta como inválido)."""
+TESTAVEIS = {"chatwoot_token", "meta_token", "anthropic_key", "wati_token", "elevenlabs_key", "brevo_key", "calendly_token"}
+
+
+def validar(nome: str, valor: str, http, achados: dict | None = None) -> bool | None:
+    """Testa o token no serviço antes de guardar (falha fechado: erro de rede conta como inválido).
+    None = não há teste para esta chave (é guardada como 'não testada'). Nunca põe segredo em URL."""
     from bx.settings import get_settings
+    if nome not in TESTAVEIS:
+        return None
     try:
         if nome == "chatwoot_token":
             r = http.get(get_settings().chatwoot_url.rstrip("/") + "/api/v1/profile", headers={"api_access_token": valor})
@@ -125,8 +187,37 @@ def validar(nome: str, valor: str, http) -> bool:
             r = http.get("https://graph.facebook.com/v21.0/me", headers={"Authorization": f"Bearer {valor}"})
         elif nome == "anthropic_key":
             r = http.get("https://api.anthropic.com/v1/models", headers={"x-api-key": valor, "anthropic-version": "2023-06-01"})
+        elif nome == "wati_token":
+            base = ((achados or {}).get("wati_url") or [get("wati_url") or ""])[0]
+            if not base:
+                return None
+            base = base if base.startswith("http") else "https://" + base
+            r = http.get(base.rstrip("/") + "/api/v1/getContacts", params={"pageSize": 1}, headers={"Authorization": f"Bearer {valor.removeprefix('Bearer ')}"})
+        elif nome == "elevenlabs_key":
+            r = http.get("https://api.elevenlabs.io/v1/user", headers={"xi-api-key": valor})
+        elif nome == "brevo_key":
+            r = http.get("https://api.brevo.com/v3/account", headers={"api-key": valor})
         else:
-            return False
+            r = http.get("https://api.calendly.com/users/me", headers={"Authorization": f"Bearer {valor}"})
         return r.status_code == 200
     except Exception:
         return False
+
+
+def testado(nome: str) -> bool | None:
+    return (_ler().get("_testado") or {}).get(nome)
+
+
+def marcar_teste(nome: str, ok: bool | None) -> None:
+    with _lock:
+        d = _ler()
+        t = dict(d.get("_testado") or {})
+        t[nome] = ok
+        d["_testado"] = t
+        p = caminho()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(d, f)
+        os.replace(tmp, p)

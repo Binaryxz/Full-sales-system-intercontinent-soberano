@@ -899,6 +899,36 @@ class Instruction(Base):
     created_at: Mapped[datetime] = _created()
 
 
+class ScreeningCanal(Base):
+    """Último screening de um canal no workspace: números agregados (sem contato), campanhas anteriores e achados."""
+    __tablename__ = "screening_canal"
+    __table_args__ = (UniqueConstraint("workspace_id", "canal", name="uq_screening_ws_canal"),)
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False)
+    canal: Mapped[str] = mapped_column(String(40), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    resumo: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    dados: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    coletado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ApiToken(Base):
+    """Token de acesso por API, de um usuário num workspace. Só o hash fica guardado; o valor aparece uma vez.
+    escopo 'leitura' = só GET do workspace; 'operar' = leitura + ferramentas da IA Geral (sem aprovar nada)."""
+    __tablename__ = "api_token"
+    id: Mapped[uuid.UUID] = _id()
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False)
+    nome: Mapped[str] = mapped_column(String(80), nullable=False)
+    prefixo: Mapped[str] = mapped_column(String(16), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    escopo: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class IAGeralConversa(Base):
     """Conversa com a IA Geral (Opus): o histórico vai inteiro de volta à API a cada turno (blocos de raciocínio inclusos)."""
     __tablename__ = "ia_geral_conversa"

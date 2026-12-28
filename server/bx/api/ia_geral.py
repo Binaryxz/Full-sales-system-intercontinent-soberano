@@ -12,7 +12,7 @@ import queue
 import threading
 from types import SimpleNamespace
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -73,7 +73,7 @@ def _visivel(msgs: list[dict]) -> list[dict]:
 
 
 def _anexos_publicos(c: IAGeralConversa) -> list[dict]:
-    return [{k: v for k, v in a.items() if k != "pacote"} | {"pacote": bool(a.get("pacote"))} for a in (c.anexos or [])]
+    return [{k: v for k, v in a.items() if k not in ("pacote", "texto")} | {"pacote": bool(a.get("pacote"))} for a in (c.anexos or [])]
 
 
 def _conversa(sc: Scope, cid) -> IAGeralConversa:
@@ -89,15 +89,10 @@ def listar(sc: Scope = Depends(scoped("executor.write"))) -> dict:
     cs = sc.db.scalars(select(IAGeralConversa).where(IAGeralConversa.workspace_id == sc.ws.id, IAGeralConversa.usuario == sc.user.email)
                        .order_by(IAGeralConversa.updated_at.desc()).limit(30))
     from bx import cofre
-    return {"conversas": [_resumo(c) for c in cs], "modelo": ia.MODELO,
-            "configurada": bool(cofre.get("anthropic_key")) or ia._client_factory is not None}
-
-
-@router.get("/w/{ws_slug}/ia-geral/{cid}")
-def abrir(cid: uuid.UUID, sc: Scope = Depends(scoped("executor.write"))) -> dict:
-    c = _conversa(sc, cid)
-    return _resumo(c) | {"mensagens": _visivel(c.mensagens), "acoes": c.acoes, "artefatos": c.artefatos or [],
-                         "anexos": _anexos_publicos(c)}
+    from bx.settings import get_settings
+    return {"conversas": [_resumo(c) for c in cs], "modelo": ia.nome_modelo(sc.ws),
+            "configurada": ia._client_factory is not None or (bool(cofre.get("binary_plat_key") or get_settings().binary_plat_key)
+                                                               if ia.motor(sc.ws) == "binary" else bool(cofre.get("anthropic_key")))}
 
 
 def _turno(sc, mensagem: str, conversa_id, arquivos: list[tuple[str, bytes]], emit=None) -> dict:
@@ -239,3 +234,121 @@ def decidir(cid: uuid.UUID, aid: str, body: DecisaoIn, sc: Scope = Depends(scope
     c.artefatos = arts
     sc.db.commit()
     return {"artefato": art}
+
+
+# ------------------------------------------------------------------ acesso por API (sessão Claude operando o sistema)
+class AcessoIn(BaseModel):
+    nome: str = Field(min_length=2, max_length=80)
+    escopo: str = Field(pattern="^(leitura|operar)$")
+    dias: int = Field(30, ge=1, le=90)
+
+
+class FerramentaIn(BaseModel):
+    argumentos: dict = Field(default_factory=dict)
+
+
+def _acesso_publico(t) -> dict:
+    return {"id": str(t.id), "nome": t.nome, "prefixo": t.prefixo, "escopo": t.escopo, "criado_em": t.created_at,
+            "expira_em": t.expires_at, "ultimo_uso": t.last_used_at, "revogado": t.revoked_at is not None}
+
+
+@router.get("/w/{ws_slug}/ia-geral/acesso")
+def acessos(sc: Scope = Depends(scoped("executor.write"))) -> dict:
+    from bx.db.models import ApiToken
+    ts = sc.db.scalars(select(ApiToken).where(ApiToken.user_id == sc.user.id, ApiToken.workspace_id == sc.ws.id)
+                       .order_by(ApiToken.created_at.desc()).limit(50))
+    return {"tokens": [_acesso_publico(t) for t in ts]}
+
+
+@router.post("/w/{ws_slug}/ia-geral/acesso")
+def criar_acesso(body: AcessoIn, sc: Scope = Depends(scoped("executor.write"))) -> dict:
+    """Gera um token (valor mostrado uma única vez; só o hash fica guardado)."""
+    import secrets
+    from datetime import datetime, timedelta, timezone
+    from bx.api.deps import TOKEN_PREFIXO
+    from bx.auth.core import token_hash
+    from bx.db.models import ApiToken
+    bruto = TOKEN_PREFIXO + secrets.token_urlsafe(32)
+    t = ApiToken(user_id=sc.user.id, workspace_id=sc.ws.id, nome=body.nome.strip(), prefixo=bruto[:10], token_hash=token_hash(bruto),
+                 escopo=body.escopo, expires_at=datetime.now(timezone.utc) + timedelta(days=body.dias))
+    sc.db.add(t)
+    sc.db.flush()
+    audit(sc.db, sc.user.email, "api_token.criado", workspace_id=sc.ws.id, target=t.prefixo, detail={"escopo": t.escopo, "dias": body.dias})
+    sc.db.commit()
+    return _acesso_publico(t) | {"token": bruto}
+
+
+@router.delete("/w/{ws_slug}/ia-geral/acesso/{tid}")
+def revogar_acesso(tid: uuid.UUID, sc: Scope = Depends(scoped("executor.write"))) -> dict:
+    from datetime import datetime, timezone
+    from bx.db.models import ApiToken
+    t = sc.db.scalar(select(ApiToken).where(ApiToken.id == tid, ApiToken.user_id == sc.user.id, ApiToken.workspace_id == sc.ws.id))
+    if t is None:
+        raise HTTPException(404, "token não encontrado")
+    if t.revoked_at is None:
+        t.revoked_at = datetime.now(timezone.utc)
+        audit(sc.db, sc.user.email, "api_token.revogado", workspace_id=sc.ws.id, target=t.prefixo)
+        sc.db.commit()
+    return _acesso_publico(t)
+
+
+@router.get("/w/{ws_slug}/ia-geral/ferramentas")
+def ferramentas(sc: Scope = Depends(scoped("executor.write"))) -> dict:
+    return {"ferramentas": ia.FERRAMENTAS, "uso": "POST /api/w/{ws}/ia-geral/ferramenta/{nome} com {\"argumentos\": {...}}. "
+            "Gráficos e propostas aparecem na conversa 'Sessão Claude' da aba IA; propostas só valem com o Aprovar do dono."}
+
+
+@router.post("/w/{ws_slug}/ia-geral/ferramenta/{nome}")
+def usar_ferramenta(nome: str, body: FerramentaIn, request: Request, sc: Scope = Depends(scoped("executor.write"))) -> dict:
+    """Uma ferramenta da IA Geral chamada de fora (sessão Claude com token). Mesmas travas; o que gera cartão vai
+    para a conversa 'Sessão Claude · <token>' do dono, onde ele aprova ou recusa."""
+    import json as _json
+    if nome not in {f["name"] for f in ia.FERRAMENTAS}:
+        raise HTTPException(404, "ferramenta não existe")
+    tok = getattr(request.state, "api_token", None)
+    titulo = f"Sessão Claude · {tok.nome if tok else 'tela'}"[:150]
+    c = sc.db.scalar(select(IAGeralConversa).where(IAGeralConversa.workspace_id == sc.ws.id, IAGeralConversa.usuario == sc.user.email,
+                                                   IAGeralConversa.titulo == titulo))
+    t = ia.Turno(anexos=list(c.anexos or []) if c else [])
+    try:
+        saida = ia.executar(sc.db, sc.ws, sc.user.email, nome, dict(body.argumentos), sc.role, t)
+        ok, erro = True, None
+    except Exception as e:   # mesma semântica do chat: erro volta como resposta, nada pela metade
+        sc.db.rollback()
+        saida, ok, erro = None, False, str(e)[:500]
+    audit(sc.db, sc.user.email, "ia_geral.ferramenta_api", workspace_id=sc.ws.id, target=nome,
+          detail={"ok": ok, "token": tok.prefixo if tok else None})
+    if t.artefatos or not ok or nome in ("definir_modo", "pausar_tudo", "criar_meta", "registrar_instrucao", "orquestrar", "reunioes_a_partir"):
+        if c is None:
+            c = IAGeralConversa(workspace_id=sc.ws.id, usuario=sc.user.email, titulo=titulo, mensagens=[], acoes=[], artefatos=[], anexos=[])
+            sc.db.add(c)
+        n = sum(1 for m in (c.mensagens or []) if m.get("role") == "user") + 1
+        resumo = (f"Usei **{nome}**" + ("" if ok else f" — recusado: {erro}") +
+                  (f"\n\n{len(t.artefatos)} item(ns) abaixo." if t.artefatos else ""))
+        c.mensagens = list(c.mensagens or []) + [
+            {"role": "user", "content": f"(sessão Claude via API) {nome} {_json.dumps(body.argumentos, ensure_ascii=False)[:500]}"},
+            {"role": "assistant", "content": [{"type": "text", "text": resumo}]}]
+        for a in t.artefatos:
+            a["turno"] = n
+        c.artefatos = list(c.artefatos or []) + t.artefatos
+        c.acoes = list(c.acoes or []) + [{"ferramenta": nome, "entrada": body.argumentos, "ok": ok, "erro": erro, "turno": n}]
+    sc.db.commit()
+    return {"ok": ok, "resultado": saida, "erro": erro, "artefatos": t.artefatos,
+            "conversa": str(c.id) if c else None}
+
+
+@router.get("/w/{ws_slug}/binary-plat")
+def painel_plat(sc: Scope = Depends(scoped("read"))) -> dict:
+    """O que a Binary plat tem agora (saldo, modelos, coleções, prompts, presets), para a tela."""
+    from bx import ia_plat
+    from bx.settings import get_settings
+    return ia_plat.resumo(sc.ws) | {"motor_ia_geral": ia.nome_modelo(sc.ws), "modelo_videos": "claude-opus-5-5",
+                                    "binary_workspaces": get_settings().ia_geral_binary_workspaces}
+
+
+# rota genérica por último: não engole /ia-geral/acesso nem /ia-geral/ferramentas
+@router.get("/w/{ws_slug}/ia-geral/{cid}")
+def abrir(cid: uuid.UUID, sc: Scope = Depends(scoped("executor.write"))) -> dict:
+    c = _conversa(sc, cid)
+    return _resumo(c) | {"mensagens": _visivel(c.mensagens), "acoes": c.acoes, "artefatos": c.artefatos or [],
+                         "anexos": _anexos_publicos(c)}

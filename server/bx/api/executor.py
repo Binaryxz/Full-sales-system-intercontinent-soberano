@@ -41,7 +41,8 @@ def escopo(perm: str, agente: str | None = None):
     def dep(ws_slug: str, request: Request, db: Db = Depends(get_db)) -> EScope:
         ws = db.scalar(select(Workspace).where(Workspace.slug == ws_slug))
         auth = request.headers.get("authorization", "")
-        if auth.lower().startswith("bearer "):
+        from bx.api.deps import TOKEN_PREFIXO
+        if auth.lower().startswith("bearer ") and not auth[7:].strip().startswith(TOKEN_PREFIXO):   # bxk_ = token de pessoa
             r = T.resolver(db, auth[7:].strip())
             if r is None:
                 raise HTTPException(401, "token inválido, vencido ou revogado")

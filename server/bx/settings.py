@@ -31,6 +31,14 @@ class Settings(BaseSettings):
     binary_plat_url: str = "https://binaryplat.app.runonflux.io/v1"
     binary_plat_key: SecretStr | None = None
     binary_plat_model: str = "binary-abliterated-flash"
+    # IA Geral: "binary" = modelo obliterado da Binary plat com as mesmas ferramentas; "anthropic" = Opus.
+    # Só os workspaces listados usam o modelo da Binary (o Core não manda dados à Binary sem governança).
+    ia_geral_motor: str = "binary"
+    ia_geral_binary_modelo: str = "qwen3.6-binary-35b-a3b"
+    ia_geral_binary_workspaces: str = "binary"
+    # Screening dos canais (só leitura): roda sozinho depois do boot e a cada 24 h.
+    screening_auto: bool = True
+    screening_workspace: str = "binary"
     # Heartbeat do executor: liga o laço em segundo plano (padrão desligado; o modo de cada workspace manda).
     executor_heartbeat: bool = False
     executor_tick_s: int = 60

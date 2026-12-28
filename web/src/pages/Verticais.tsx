@@ -199,7 +199,7 @@ function ListaVerticais() {
 }
 
 // ------------------------------------------------------------------ detalhe
-const ABAS = [["visao", "Produto e ICP"], ["metricas", "Métricas"], ["metas", "Metas"], ["aprendizados", "Aprendizados"], ["mensagens", "Mensagens e logs"],
+const ABAS = [["visao", "Produto e ICP"], ["metricas", "Métricas"], ["metas", "Metas"], ["campanhas", "Campanhas anteriores"], ["aprendizados", "Aprendizados"], ["mensagens", "Mensagens e logs"],
   ["chats", "Chats"], ["radar", "Radar"], ["conteudo", "Conteúdo"], ["rotina", "Rotina"], ["ia", "IA"], ["importar", "Importar histórico"]] as const;
 type Aba = (typeof ABAS)[number][0];
 
@@ -224,6 +224,7 @@ function Detalhe({ code }: { code: string }) {
               {aba === "visao" && <Visao d={d} mudou={q.reload} />}
               {aba === "metricas" && <Metricas d={d} />}
               {aba === "metas" && <Metas d={d} mudou={q.reload} />}
+              {aba === "campanhas" && <CampanhasV code={code} />}
               {aba === "aprendizados" && <Aprendizados code={code} />}
               {aba === "mensagens" && <Logs code={code} />}
               {aba === "chats" && <Chats code={code} />}
@@ -422,6 +423,30 @@ function Evid({ e }: { e?: Record<string, any> }) {
     {forte && <Badge v={forte.split(" (")[0]} kind={forte.startsWith("forte") ? "ok" : forte.startsWith("fraca") || forte.startsWith("baixa") ? "warn" : "tracked"} />}
     {nums.map(([k, v]) => <div key={k}><span className="muted">{k.replace(/_/g, " ")}:</span> {String(v)}</div>)}
   </span>);
+}
+
+const pctV = (x?: number | null) => (x == null ? "—" : `${(x * 100).toFixed(1)}%`);
+const CANAL_V: Record<string, string> = { chatwoot: "WhatsApp/Chatwoot", whatsapp_cloud: "Modelo WhatsApp", meta_ads: "Anúncio Meta",
+  wati: "WATI", email_brevo: "E-mail" };
+
+function CampanhasV({ code }: { code: string }) {
+  const { slug } = useWs();
+  const q = useApi<{ campanhas: any[] }>(`/w/${slug}/screening/vertical/${code}`);
+  return (
+    <Async q={q}>
+      {(d) => !d.campanhas.length ? <p className="muted">Nenhuma campanha ligada a esta vertical ainda. O screening dos canais roda sozinho a cada 24 h (Integrações › Screening dos canais).</p> : (
+        <div className="tablewrap"><table>
+          <thead><tr><th>Canal</th><th>Campanha / modelo</th><th>Volume</th><th>Resultado</th></tr></thead>
+          <tbody>{d.campanhas.map((c, i) => (
+            <tr key={i}><td>{CANAL_V[c.canal] ?? c.canal}</td>
+              <td className="small">{c.nome ?? c.abertura ?? c.caixa}{c.tipo === "modelo" && c.status ? ` · ${c.status}` : ""}</td>
+              <td className="mono">{c.enviadas ?? c.impressoes ?? "—"}{c.gasto != null ? ` · ${Number(c.gasto).toFixed(0)} gastos` : ""}</td>
+              <td className="small">{c.taxa_resposta != null ? `resposta ${pctV(c.taxa_resposta)} · positiva ${pctV(c.taxa_positiva)} · opt-out ${pctV(c.taxa_optout)}`
+                : c.taxa_abertura != null ? `abertura ${pctV(c.taxa_abertura)} · clique ${pctV(c.taxa_clique)}`
+                : c.leads != null ? `${c.leads} leads${c.custo_por_lead ? ` · ${c.custo_por_lead}/lead` : ""}` : c.categoria ?? "—"}</td></tr>))}</tbody>
+        </table></div>)}
+    </Async>
+  );
 }
 
 function Aprendizados({ code }: { code: string }) {
