@@ -47,7 +47,7 @@ class BinaryPlat:
                    http or httpx.Client(timeout=120, verify=os.environ.get("SSL_CERT_FILE") or True))
 
     def _req(self, method: str, path: str, **kw) -> dict:
-        r = self.http.request(method, f"{self.base_url}{path}", headers={"Authorization": f"Bearer {self.key}"}, **kw)
+        r = self.http.request(method, f"{self.base_url}{path}", headers={"Authorization": f"Bearer {self.key}", "x-api-key": self.key}, **kw)
         if r.status_code >= 400:
             # nunca repassa o corpo inteiro (pode ecoar dados); só status e um trecho curto
             raise BinaryPlatErro(f"{method} {path}: HTTP {r.status_code} {r.text[:160]}")

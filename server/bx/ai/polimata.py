@@ -38,6 +38,7 @@ def http_transport(url: str, token: str | None, timeout: float = 60.0) -> Transp
     headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
+        headers["x-api-key"] = token   # o MCP do Binary OS lê a chave de operador daqui
 
     def send(payload: dict) -> dict:
         r = httpx.post(url, json=payload, headers=headers, timeout=timeout)
