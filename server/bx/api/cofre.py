@@ -1,7 +1,7 @@
 """Cofre: o superadmin grava chaves de integração; a API nunca devolve os valores secretos."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session as Db
 
@@ -40,3 +40,30 @@ def definir(nome: str, body: SegredoIn, user: User = Depends(_super), db: Db = D
     audit(db, user.email, "cofre.definido" if v else "cofre.apagado", target=nome)   # nunca o valor
     db.commit()
     return {"itens": cofre.estado()}
+
+
+_http_factory = None   # testes substituem
+
+
+@router.post("/cofre/importar")
+async def importar(arquivo: UploadFile = File(...), user: User = Depends(_super), db: Db = Depends(get_db)) -> dict:
+    """Lê um handoff (.md, .env, .zip...) e guarda os tokens que o sistema usa, só os que o serviço aceitar.
+    Nenhum valor volta na resposta nem vai para log."""
+    import httpx
+    dados = await arquivo.read()
+    if len(dados) > 60_000_000:
+        raise HTTPException(413, "arquivo grande demais")
+    try:
+        achados = cofre.candidatos(arquivo.filename or "", dados)
+    except Exception:
+        raise HTTPException(422, "não consegui ler o arquivo")
+    http = _http_factory() if _http_factory else httpx.Client(timeout=15)
+    resultado = {}
+    for nome, valores in achados.items():
+        bom = next((v for v in valores if cofre.validar(nome, v, http)), None)
+        if bom:
+            cofre.definir(nome, bom)
+            audit(db, user.email, "cofre.importado", target=nome, detail={"candidatos": len(valores)})
+        resultado[nome] = {"encontrados": len(valores), "guardado": bool(bom)}
+    db.commit()
+    return {"resultado": resultado, "itens": cofre.estado()}

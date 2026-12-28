@@ -81,3 +81,52 @@ def chatwoot_token() -> str | None:
     from bx.settings import get_settings
     t = get_settings().chatwoot_token
     return t.get_secret_value() if t else get("chatwoot_token")
+
+
+# ------------------------------------------------------------------ importação de arquivo (handoffs, .env)
+import re as _re
+import zipfile as _zip
+import io as _io
+
+MAPA = {"CHATWOOT_API_TOKEN": "chatwoot_token", "CHATWOOT_TOKEN": "chatwoot_token", "META_ACCESS_TOKEN": "meta_token",
+        "GRAPH_API_TOKEN": "meta_token", "WHATSAPP_TOKEN": "meta_token", "ANTHROPIC_API_KEY": "anthropic_key"}
+_LINHA = _re.compile(r"\b(" + "|".join(MAPA) + r")\b\s*[=:]\s*[\"']?([A-Za-z0-9_\-\.]{12,})")
+_FALSOS = ("xxx", "changeme", "seu_token", "your_", "example", "placeholder")
+
+
+def candidatos(nome: str, dados: bytes) -> dict[str, list[str]]:
+    """Nome do segredo -> valores encontrados (na ordem, sem repetir). Lê .md/.txt/.env/.yaml/.json e .zip com eles."""
+    textos: list[str] = []
+    if nome.lower().endswith(".zip"):
+        with _zip.ZipFile(_io.BytesIO(dados)) as z:
+            for i in z.infolist()[:2000]:
+                if i.file_size < 2_000_000 and _re.search(r"\.(md|txt|env|ya?ml|json|example|sh|py|cfg|ini)$|(^|/)\.env", i.filename, _re.I):
+                    textos.append(z.read(i).decode("utf-8", "ignore"))
+    else:
+        textos.append(dados.decode("utf-8", "ignore"))
+    out: dict[str, list[str]] = {}
+    for t in textos:
+        for chave, valor in _LINHA.findall(t):
+            if any(f in valor.lower() for f in _FALSOS):
+                continue
+            lst = out.setdefault(MAPA[chave], [])
+            if valor not in lst:
+                lst.append(valor)
+    return out
+
+
+def validar(nome: str, valor: str, http) -> bool:
+    """Testa o token no serviço antes de guardar (falha fechado: erro de rede conta como inválido)."""
+    from bx.settings import get_settings
+    try:
+        if nome == "chatwoot_token":
+            r = http.get(get_settings().chatwoot_url.rstrip("/") + "/api/v1/profile", headers={"api_access_token": valor})
+        elif nome == "meta_token":
+            r = http.get("https://graph.facebook.com/v21.0/me", headers={"Authorization": f"Bearer {valor}"})
+        elif nome == "anthropic_key":
+            r = http.get("https://api.anthropic.com/v1/models", headers={"x-api-key": valor, "anthropic-version": "2023-06-01"})
+        else:
+            return False
+        return r.status_code == 200
+    except Exception:
+        return False

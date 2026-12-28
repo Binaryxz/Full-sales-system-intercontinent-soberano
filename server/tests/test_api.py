@@ -1111,3 +1111,33 @@ def test_ia_geral_usa_ferramentas_com_trava(app_client):
         assert any(m["metrica"] == "reunioes" and m["periodo"] == "semana" and m["alvo"] == 5 for m in metas)
     finally:
         ia_geral._client_factory = None
+
+
+def test_cofre_importa_tokens_validos_de_handoff(app_client, tmp_path, monkeypatch):
+    import io, zipfile
+    from types import SimpleNamespace as NS
+    from bx import cofre
+    from bx.api import cofre as api_cofre
+    from bx.db.session import factory
+    from bx.seed import create_user
+    monkeypatch.setenv("BX_COFRE", str(tmp_path / "cofre.json"))
+    monkeypatch.delenv("BX_CHATWOOT_TOKEN", raising=False)
+    monkeypatch.delenv("BX_CHATWOOT_TOKEN", raising=False)
+    c = app_client
+    with factory()() as db:
+        create_user(db, "super2@binaryxz.com", "Super", PW, {"binary": "admin"}, superadmin=True)
+        db.commit()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("a/HANDOFF.md", "CHATWOOT_API_TOKEN=tokenvelhoinvalido123\nMETA_ACCESS_TOKEN: xxx_seu_token_aqui\n")
+        z.writestr("b/.env", "CHATWOOT_API_TOKEN='tokenbomdochatwoot456'\nPOSTGRES_PASSWORD=naoimporta123456\n")
+    api_cofre._http_factory = lambda: NS(get=lambda url, headers: NS(status_code=200 if "tokenbom" in str(headers) else 401))
+    try:
+        login(c, "super2@binaryxz.com")
+        r = c.post("/api/cofre/importar", files={"arquivo": ("pacote.zip", buf.getvalue(), "application/zip")}, headers=H)
+        assert r.status_code == 200, r.text
+        assert r.json()["resultado"] == {"chatwoot_token": {"encontrados": 2, "guardado": True}}
+        assert "tokenbom" not in r.text and "naoimporta" not in r.text
+        assert cofre.get("chatwoot_token") == "tokenbomdochatwoot456"
+    finally:
+        api_cofre._http_factory = None

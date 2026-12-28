@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, ApiError } from "../api";
+import { api, ApiError, upload } from "../api";
 import { useWs } from "../App";
 import { useI18n } from "../i18n";
 import { Async, Badge, ErrorBox, Page, useApi } from "../ui";
@@ -23,6 +23,15 @@ function Cofre() {
       q.reload();
     } catch (e) { setErr(e as ApiError); }
   }
+  async function importar(f: File) {
+    setErr(null); setOk(null);
+    try {
+      const d = await upload<{ resultado: Record<string, { encontrados: number; guardado: boolean }> }>("/cofre/importar", { arquivo: f });
+      const r = Object.entries(d.resultado);
+      setOk(r.length ? r.map(([n, x]) => `${n}: ${x.guardado ? "guardado" : `nenhum dos ${x.encontrados} funcionou`}`).join(" · ") : "Nenhum token reconhecido no arquivo.");
+      q.reload();
+    } catch (e) { setErr(e as ApiError); }
+  }
   return (
     <section className="card" style={{ marginBottom: 24 }}>
       <h3>Cofre do servidor</h3>
@@ -30,6 +39,13 @@ function Cofre() {
         do Flux. Depois de salvas, as chaves não voltam para a tela.</p>
       {ok && <div className="notice ok" role="status">{ok}</div>}
       {err && <ErrorBox e={err} />}
+      <div className="row" style={{ gap: 8, margin: "8px 0 12px" }}>
+        <label className="btn ghost sm" style={{ cursor: "pointer" }}>
+          Importar tokens dos handoffs (.zip, .md, .env)
+          <input type="file" hidden accept=".zip,.md,.txt,.env,.yaml,.yml,.json" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) importar(f); }} />
+        </label>
+        <span className="small muted">Cada token é testado no serviço antes de ser guardado; só o que funciona entra. Nada volta para a tela.</span>
+      </div>
       {q.data && (
         <div className="tablewrap"><table>
           <thead><tr><th>Item</th><th>Estado</th><th>Novo valor</th><th /></tr></thead>
