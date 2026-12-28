@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     # Screening dos canais (só leitura): roda sozinho depois do boot e a cada 24 h.
     screening_auto: bool = True
     screening_workspace: str = "binary"
+    reunioes_a_partir_padrao: str = "2027-01-04"   # só preenche onde ninguém definiu; vazio desliga
     # Heartbeat do executor: liga o laço em segundo plano (padrão desligado; o modo de cada workspace manda).
     executor_heartbeat: bool = False
     executor_tick_s: int = 60

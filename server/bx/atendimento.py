@@ -67,3 +67,22 @@ def cita_data_antes(db: Db, ws: Workspace, texto: str, hoje: date | None = None)
         if hoje <= d < limite:
             return True
     return False
+
+
+def aplicar_padrao(factory) -> list[str]:
+    """No boot: põe a data padrão de reuniões nos workspaces que ainda não têm nenhuma. Não sobrescreve escolha humana."""
+    from bx.executor import service as ex
+    from bx.settings import get_settings
+    d = get_settings().reunioes_a_partir_padrao
+    if not d:
+        return []
+    feitos = []
+    with factory()() as db:
+        for ws in db.scalars(select(Workspace)):
+            if "reunioes_a_partir" not in (ex.config(db, ws) or {}):
+                ex.salvar_config(db, ws, reunioes_a_partir=d)
+                from bx.auth.core import audit
+                audit(db, "sistema:boot", "executor.config", workspace_id=ws.id, detail={"reunioes_a_partir": d, "origem": "padrao"})
+                feitos.append(ws.slug)
+        db.commit()
+    return feitos

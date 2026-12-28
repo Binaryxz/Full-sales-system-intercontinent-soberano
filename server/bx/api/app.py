@@ -63,6 +63,13 @@ def create_app() -> FastAPI:
             from bx.screening import iniciar_rotina
             iniciar_rotina()
 
+    if s.env not in ("test", "dev"):
+        @app.on_event("startup")
+        def _reunioes_padrao() -> None:
+            from bx.atendimento import aplicar_padrao
+            from bx.db.session import factory
+            aplicar_padrao(factory)
+
     if s.executor_heartbeat:
         @app.on_event("startup")
         def _executor_heartbeat() -> None:

@@ -1510,3 +1510,24 @@ def test_motor_binary_stream_caido_refaz_sem_stream():
     m = ia.BinaryMotor(NS(base_url="https://plat/v1", key="k", http=NS(stream=stream), _req=_req), "qwen3.6-binary-35b-a3b")
     r = ia._chamar(m, dict(system="s", messages=[{"role": "user", "content": "saldo?"}], max_tokens=100), lambda e: None)
     assert r.stop_reason == "end_turn" and "US$ 99" in r.content[0].text and len(chamadas) == 2
+
+
+def test_reunioes_padrao_no_boot_nao_sobrescreve(db_factory=None):
+    from bx.atendimento import aplicar_padrao, a_partir
+    from bx.db.session import factory
+    from bx.db.models import Workspace
+    from bx.executor import service as ex
+    from sqlalchemy import select
+    with factory()() as db:
+        wss = list(db.scalars(select(Workspace)))
+        if len(wss) < 2:
+            return
+        ex.salvar_config(db, wss[0], reunioes_a_partir="2027-02-01")
+        for w in wss[1:]:
+            c = ex.setting(db, w); c.config = {k: v for k, v in (c.config or {}).items() if k != "reunioes_a_partir"}
+        db.commit()
+    feitos = aplicar_padrao(factory)
+    with factory()() as db:
+        wss = list(db.scalars(select(Workspace)))
+        assert str(a_partir(db, wss[0])) == "2027-02-01"
+        assert all(str(a_partir(db, w)) == "2027-01-04" for w in wss[1:]) and wss[0].slug not in feitos
