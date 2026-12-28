@@ -11,6 +11,7 @@ from bx.api.radar import router as radar_router
 from bx.api.social import router as social_router
 from bx.api.prospect import router as prospect_router
 from bx.api.scanner import router as scanner_router
+from bx.api.executor import router as executor_router
 from bx.api.deps import Scope, scoped
 from bx.api.routes import router
 from bx.auth.core import audit
@@ -47,6 +48,13 @@ def create_app() -> FastAPI:
     app.include_router(social_router)
     app.include_router(prospect_router)
     app.include_router(scanner_router)
+    app.include_router(executor_router)
+    if s.executor_heartbeat:
+        @app.on_event("startup")
+        def _executor_heartbeat() -> None:
+            from bx.db.session import factory
+            from bx.executor.heartbeat import start_background as hb
+            hb(factory, s.executor_tick_s)
     if s.radar_scheduler:
         @app.on_event("startup")
         def _radar_scheduler() -> None:

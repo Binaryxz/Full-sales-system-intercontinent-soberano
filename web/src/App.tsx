@@ -18,6 +18,7 @@ import Social from "./pages/Social";
 import Prospect from "./pages/Prospect";
 import Scanner from "./pages/Scanner";
 import Rotinas from "./pages/Rotinas";
+import Executor from "./pages/Executor";
 import Audit from "./pages/Audit";
 
 type Ctx = { me: Me; refresh: () => void };
@@ -64,6 +65,7 @@ const NAV: Nav[] = [
   { path: "social", key: "social", icon: "social" },
   { path: "prospect", key: "prospect", icon: "users", perm: "prospect.read" },
   { path: "scanner", key: "scanner", icon: "radar", perm: "scanner.read" },
+  { path: "executor", key: "executor", icon: "sparkle", perm: "executor.read" },
   { path: "rotinas", key: "rotinas", icon: "play" },
   { path: "integrations", key: "integrations", icon: "plug" },
 ];
@@ -146,6 +148,7 @@ function Shell() {
           <Route path="social" element={<Social />} />
           <Route path="prospect" element={<Prospect />} />
           <Route path="scanner" element={<Scanner />} />
+          <Route path="executor" element={<Executor />} />
           <Route path="rotinas" element={<Rotinas />} />
           <Route path="integrations" element={<Integrations />} />
           <Route path="audit" element={<Audit />} />

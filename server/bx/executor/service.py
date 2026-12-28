@@ -1,0 +1,684 @@
+"""Executor: heartbeat → tarefas do plano ativo → Binary plat / plataforma / legado / Opus.
+
+Regras que não dependem de configuração:
+- integração `executor` do workspace em off → nada roda; dry_run → tarefas internas (R0, plataforma) rodam, nada
+  vai para a Binary plat e nada entra na outbox; on → executa. Kill switch do workspace, da integração `executor`
+  ou da atuação (`exec:<atuação>`) desliga na hora.
+- tudo que toca o mundo (mensagem, ligação, post) entra na outbox como `aguardando_aprovacao`. O envio é de quem
+  tem a ferramenta (agente legado hoje), e só do que foi aprovado.
+- falha da IA não libera nada: o item fica sem rascunho e a execução registra o erro.
+- texto com promessa falsa ("vimos seu interesse", "você pediu"…) é descartado mesmo que a IA escreva.
+- plano novo só com tipo conhecido, executor certo e quantidade ≤ teto da atuação.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import unicodedata
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session as Db
+
+from bx.auth.core import audit
+from bx.db.models import (ActuationPlan, ExecAction, Goal, IntegrationSetting, KillSwitchRow, Learning, MetricReading,
+                          ScanSnapshot, TaskRun, Workspace)
+from bx.executor.atuacoes import POR_ID, TIPOS, do_workspace
+from bx.executor.binaryplat import BinaryPlatErro, mascarar
+
+INTEGRACAO = "executor"
+PROIBIDO = re.compile(r"vimos (o )?seu interesse|recebemos (a )?sua solicita|voce (nos )?pediu|seu cadastro|"
+                      r"voce se cadastrou|demonstrou interesse|you (have )?requested|you signed up", re.I)
+ABERTOS = ("rascunho", "aguardando_aprovacao", "aprovado", "em_envio")
+
+
+def _norm(t: str) -> str:
+    t = unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().lower()
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def chave(tipo: str, texto: str) -> str:
+    return hashlib.sha256(f"{tipo}|{_norm(texto)}".encode()).hexdigest()
+
+
+# ------------------------------------------------------------------ modo e configuração
+def setting(db: Db, ws: Workspace) -> IntegrationSetting:
+    row = db.scalar(select(IntegrationSetting).where(IntegrationSetting.workspace_id == ws.id,
+                                                     IntegrationSetting.integration == INTEGRACAO))
+    if row is None:
+        row = IntegrationSetting(workspace_id=ws.id, integration=INTEGRACAO, mode="off", config={})
+        db.add(row)
+        db.flush()
+    return row
+
+
+def config(db: Db, ws: Workspace) -> dict:
+    return {"autonomia_claude": "propor", "rag": {}, **(setting(db, ws).config or {})}
+
+
+def salvar_config(db: Db, ws: Workspace, **kw) -> dict:
+    row = setting(db, ws)
+    row.config = {**(row.config or {}), **kw}
+    return config(db, ws)
+
+
+def modo(db: Db, ws: Workspace, atuacao: str | None = None) -> str:
+    alvos = [INTEGRACAO] + ([f"exec:{atuacao}"] if atuacao else [])
+    killed = db.scalar(select(KillSwitchRow.id).where(
+        KillSwitchRow.workspace_id == ws.id, KillSwitchRow.released_at.is_(None),
+        (KillSwitchRow.scope == "workspace") | ((KillSwitchRow.scope == "integration") & KillSwitchRow.value.in_(alvos))))
+    if killed:
+        return "off"
+    m = setting(db, ws).mode
+    return "dry_run" if m == "shadow" else ("on" if m in ("on", "canary", "allowlist") else m)
+
+
+# ------------------------------------------------------------------ semente (metas, plano v1, aprendizados)
+def semear(db: Db, ws: Workspace, actor: str = "seed") -> dict:
+    """Idempotente: cria o que falta, nunca sobrescreve o que alguém mudou."""
+    from bx.routines.catalog import ROTINAS
+    rot = {r["id"]: r for r in ROTINAS}
+    n = {"metas": 0, "planos": 0, "aprendizados": 0}
+    for a in do_workspace(ws.slug):
+        for g in a["metas"]:
+            if not db.scalar(select(Goal.id).where(Goal.workspace_id == ws.id, Goal.atuacao == a["id"],
+                                                   Goal.metrica == g["metrica"], Goal.periodo == g["periodo"])):
+                db.add(Goal(workspace_id=ws.id, atuacao=a["id"], updated_by=actor, **g))
+                n["metas"] += 1
+        if not db.scalar(select(ActuationPlan.id).where(ActuationPlan.workspace_id == ws.id, ActuationPlan.atuacao == a["id"])):
+            db.add(ActuationPlan(workspace_id=ws.id, atuacao=a["id"], versao=1, status="ativo", tarefas=a["tarefas"],
+                                 racional="Plano inicial: rotina estabelecida nos repositórios " + ", ".join(a["repos"]),
+                                 autor=actor, autor_tipo="seed", decidido_por=actor, decidido_em=datetime.now(timezone.utc)))
+            n["planos"] += 1
+        for rid in a.get("rotinas", []):
+            r = rot.get(rid)
+            if not r:
+                continue
+            for tipo, campo in (("regra_dono", "regras_dono"), ("funcionou", "funcionou"), ("falhou", "falhou"), ("trava", "travas")):
+                for texto in r.get(campo, []):
+                    n["aprendizados"] += aprender(db, ws, a["id"], tipo, texto, {"rotina": rid}, f"repositório: {r['origem']}", actor)
+    db.flush()
+    return n
+
+
+def aprender(db: Db, ws: Workspace, atuacao: str, tipo: str, texto: str, evidencia: dict, fonte: str, actor: str,
+             peso: float = 1.0) -> int:
+    """Grava ou atualiza (evidência e peso) um aprendizado. Devolve 1 se criou."""
+    k = chave(tipo, texto)
+    row = db.scalar(select(Learning).where(Learning.workspace_id == ws.id, Learning.atuacao == atuacao, Learning.chave == k))
+    if row:
+        row.evidencia, row.peso = evidencia, peso
+        return 0
+    db.add(Learning(workspace_id=ws.id, atuacao=atuacao, tipo=tipo, texto=texto[:4000], evidencia=evidencia, peso=peso,
+                    fonte=fonte[:300], chave=k, created_by=actor))
+    return 1
+
+
+def aprendizados(db: Db, ws: Workspace, atuacao: str, limite: int = 80) -> list[Learning]:
+    return list(db.scalars(select(Learning).where(Learning.workspace_id == ws.id, Learning.atuacao == atuacao,
+                                                  Learning.status == "ativo").order_by(Learning.peso.desc(), Learning.created_at)
+                           .limit(limite)))
+
+
+# ------------------------------------------------------------------ planos
+def plano_ativo(db: Db, ws: Workspace, atuacao: str) -> ActuationPlan | None:
+    return db.scalar(select(ActuationPlan).where(ActuationPlan.workspace_id == ws.id, ActuationPlan.atuacao == atuacao,
+                                                 ActuationPlan.status == "ativo").order_by(ActuationPlan.versao.desc()).limit(1))
+
+
+_HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+_DIAS = re.compile(r"^[1-7](-[1-7])?(,[1-7](-[1-7])?)*$")
+
+
+def validar(atuacao: str, tarefas: list) -> list[str]:
+    a = POR_ID.get(atuacao)
+    if a is None:
+        return [f"atuação desconhecida: {atuacao}"]
+    erros, ids = [], set()
+    if not isinstance(tarefas, list) or not tarefas or len(tarefas) > 30:
+        return ["tarefas: lista com 1 a 30 itens"]
+    for i, t in enumerate(tarefas):
+        p = f"tarefa {i + 1} ({t.get('id') if isinstance(t, dict) else '?'})"
+        if not isinstance(t, dict):
+            erros.append(f"{p}: precisa ser objeto")
+            continue
+        tid, tipo = str(t.get("id") or ""), t.get("tipo")
+        if not re.fullmatch(r"[a-z0-9_]{2,40}", tid) or tid in ids:
+            erros.append(f"{p}: id inválido ou repetido")
+        ids.add(tid)
+        if tipo not in TIPOS:
+            erros.append(f"{p}: tipo desconhecido {tipo!r}; válidos: {', '.join(TIPOS)}")
+            continue
+        if t.get("executor", TIPOS[tipo]["executor"]) != TIPOS[tipo]["executor"]:
+            erros.append(f"{p}: {tipo} é executado por {TIPOS[tipo]['executor']} (vídeo só pela sessão Opus)")
+        q = t.get("quantidade")
+        if q is not None:
+            if not isinstance(q, int) or q < 0:
+                erros.append(f"{p}: quantidade precisa ser inteiro ≥ 0")
+            elif tipo in a["tetos"] and q > a["tetos"][tipo]:
+                erros.append(f"{p}: quantidade {q} passa do teto {a['tetos'][tipo]} desta atuação")
+        ag = t.get("agenda") or {}
+        if not _DIAS.match(str(ag.get("dias", ""))):
+            erros.append(f"{p}: agenda.dias como '1-5' (seg=1)")
+        hs, iv = ag.get("horarios"), ag.get("intervalo_min")
+        if bool(hs) == bool(iv):
+            erros.append(f"{p}: agenda com horarios OU intervalo_min+janela")
+        if hs and (not isinstance(hs, list) or len(hs) > 24 or not all(_HHMM.match(str(h)) for h in hs)):
+            erros.append(f"{p}: horarios no formato HH:MM")
+        if iv:
+            jan = str(ag.get("janela") or "")
+            if not isinstance(iv, int) or iv < 15 or iv > 1440:
+                erros.append(f"{p}: intervalo_min entre 15 e 1440")
+            if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d", jan):
+                erros.append(f"{p}: janela HH:MM-HH:MM")
+        if tipo in ("gerar_pautas", "video_opus") and isinstance(t.get("params", {}).get("marcas"), dict):
+            if sum(int(v) for v in t["params"]["marcas"].values()) > a["tetos"].get(tipo, 0):
+                erros.append(f"{p}: soma por marca passa do teto {a['tetos'].get(tipo)}")
+    return erros
+
+
+def propor(db: Db, ws: Workspace, atuacao: str, tarefas: list, racional: str, autor: str, autor_tipo: str) -> ActuationPlan:
+    erros = validar(atuacao, tarefas)
+    if erros:
+        raise ValueError("; ".join(erros))
+    for t in tarefas:
+        t.setdefault("executor", TIPOS[t["tipo"]]["executor"])
+        t.setdefault("params", {})
+        t.setdefault("ativa", True)
+    ultima = db.scalar(select(func.max(ActuationPlan.versao)).where(ActuationPlan.workspace_id == ws.id,
+                                                                    ActuationPlan.atuacao == atuacao)) or 0
+    p = ActuationPlan(workspace_id=ws.id, atuacao=atuacao, versao=ultima + 1, status="proposto", tarefas=tarefas,
+                      racional=racional[:8000], autor=autor, autor_tipo=autor_tipo)
+    db.add(p)
+    db.flush()
+    audit(db, autor, "executor.plano_proposto", workspace_id=ws.id, target=f"{atuacao} v{p.versao}", detail={"autor_tipo": autor_tipo})
+    if autor_tipo == "claude" and config(db, ws)["autonomia_claude"] == "aplicar":
+        decidir(db, ws, p, True, "autonomia:aplicar", "dentro dos tetos; aplicado automaticamente pela configuração")
+    return p
+
+
+def decidir(db: Db, ws: Workspace, p: ActuationPlan, aprovar: bool, por: str, motivo: str | None) -> ActuationPlan:
+    if p.status != "proposto":
+        raise ValueError(f"plano está {p.status}")
+    agora = datetime.now(timezone.utc)
+    if aprovar:
+        for velho in db.scalars(select(ActuationPlan).where(ActuationPlan.workspace_id == ws.id,
+                                                            ActuationPlan.atuacao == p.atuacao, ActuationPlan.status == "ativo")):
+            velho.status = "substituido"
+        p.status = "ativo"
+    else:
+        p.status = "rejeitado"
+    p.decidido_por, p.decidido_em, p.motivo_decisao = por, agora, motivo
+    audit(db, por, "executor.plano_" + ("aprovado" if aprovar else "rejeitado"), workspace_id=ws.id,
+          target=f"{p.atuacao} v{p.versao}", detail={"motivo": motivo})
+    return p
+
+
+# ------------------------------------------------------------------ agenda
+def _dias(spec: str) -> set[int]:
+    out = set()
+    for parte in spec.split(","):
+        a, _, b = parte.partition("-")
+        out.update(range(int(a), int(b or a) + 1))
+    return out
+
+
+def devido(agenda: dict, agora: datetime, fuso: str, tolerancia_min: int = 30) -> str | None:
+    """Slot da tarefa se ela está devida agora (até `tolerancia_min` depois do horário), senão None."""
+    local = agora.astimezone(ZoneInfo(fuso))
+    if local.isoweekday() not in _dias(str(agenda.get("dias", "1-7"))):
+        return None
+    hoje = local.strftime("%Y-%m-%d")
+
+    def hm(s: str) -> datetime:
+        h, m = map(int, s.split(":"))
+        return local.replace(hour=h, minute=m, second=0, microsecond=0)
+    for h in agenda.get("horarios") or []:
+        if timedelta(0) <= local - hm(h) < timedelta(minutes=tolerancia_min):
+            return f"{hoje}T{h}"
+    iv = agenda.get("intervalo_min")
+    if iv:
+        ini, fim = (hm(x) for x in agenda["janela"].split("-"))
+        if ini <= local <= fim:
+            k = int((local - ini).total_seconds() // 60 // iv)
+            slot = ini + timedelta(minutes=k * iv)
+            if local - slot < timedelta(minutes=tolerancia_min):
+                return f"{hoje}T{slot:%H:%M}"
+    return None
+
+
+# ------------------------------------------------------------------ dados do scanner por atuação
+def _snap(db: Db, ws: Workspace) -> ScanSnapshot | None:
+    return db.scalar(select(ScanSnapshot).where(ScanSnapshot.workspace_id == ws.id)
+                     .order_by(ScanSnapshot.generated_at.desc(), ScanSnapshot.id.desc()).limit(1))
+
+
+def _escopo(a: dict, s: ScanSnapshot | None) -> tuple[set[int], list[dict]]:
+    esc = a.get("escopo_scanner")
+    if not esc or s is None:
+        return set(), []
+    caixas = [i for i in s.summary.get("inboxes", []) if i.get("account_id") in esc["contas"] and i.get("channel") in esc["canais"]]
+    return {i["id"] for i in caixas}, caixas
+
+
+def conversas_do_escopo(a: dict, s: ScanSnapshot | None) -> list[dict]:
+    ids, _ = _escopo(a, s)
+    return [c for c in (s.conversations if s else []) if c.get("inbox_id") in ids]
+
+
+def _dia_local(a: dict, quando: datetime) -> str:
+    return quando.astimezone(ZoneInfo(a["fuso"])).strftime("%Y-%m-%d")
+
+
+def medidas_scanner(a: dict, s: ScanSnapshot | None) -> dict[str, float]:
+    ids, caixas = _escopo(a, s)
+    if not caixas:
+        return {}
+    soma = lambda k: sum((i.get("janela") or {}).get(k) or 0 for i in caixas)
+    dias = max(s.window_days, 1)
+    out_ini, msgs_out = soma("outbound_iniciadas"), soma("msgs_out")
+    m = {"esperando_resposta": soma("sem_resposta_nossa"), "disparos": round(out_ini / dias, 1), "lidos": round(soma("out_read") / dias, 1)}
+    if msgs_out:
+        m["taxa_falha"] = round(soma("out_failed") / msgs_out, 4)
+    # taxas sobre o que NÓS iniciamos: pelas aberturas (envios → resposta/SAIR/reclamação); sem aberturas, pelas caixas
+    ab = [o for o in s.summary.get("openings", []) if o.get("inbox_id") in ids]
+    env = sum(o.get("enviadas") or 0 for o in ab)
+    if env and env >= 0.5 * out_ini:
+        for k, campo in (("taxa_resposta_humana", "resposta_humana"), ("taxa_optout", "optout"), ("taxa_reclamacao", "reclamacao")):
+            m[k] = round(sum(o.get(campo) or 0 for o in ab) / env, 4)
+    elif out_ini:
+        for k, campo in (("taxa_optout", "conversas_optout"), ("taxa_reclamacao", "conversas_reclamacao")):
+            m[k] = round(soma(campo) / out_ini, 4)
+    tempos = [(i.get("primeira_resposta_mediana_min"), (i.get("janela") or {}).get("conversas_ativas") or 0) for i in caixas]
+    tempos = [(t, n) for t, n in tempos if t is not None and n]
+    if tempos:
+        m["primeira_resposta_min"] = round(sum(t * n for t, n in tempos) / sum(n for _, n in tempos), 1)
+    contas = {str(c) for c in a["escopo_scanner"]["contas"]}
+    calls = {}
+    for cid, d in (s.summary.get("calls") or {}).items():
+        if cid in contas:
+            for k, v in d.items():
+                calls[k] = calls.get(k, 0) + v
+    if a["id"] == "voz_ligacoes":
+        m = {"ligacoes_feitas": round(calls.get("ligacao-feita", 0) / dias, 2),
+             "ligacoes_bloqueadas": round(calls.get("ligacao-bloqueada", 0) / dias, 2)}
+    return m
+
+
+def leituras(db: Db, ws: Workspace, atuacao: str, dias: int = 14) -> list[MetricReading]:
+    desde = (datetime.now(timezone.utc) - timedelta(days=dias)).strftime("%Y-%m-%d")
+    return list(db.scalars(select(MetricReading).where(MetricReading.workspace_id == ws.id, MetricReading.atuacao == atuacao,
+                                                       MetricReading.dia >= desde).order_by(MetricReading.dia.desc())))
+
+
+def registrar_leitura(db: Db, ws: Workspace, atuacao: str, metrica: str, dia: str, valor: float, fonte: str) -> None:
+    row = db.scalar(select(MetricReading).where(MetricReading.workspace_id == ws.id, MetricReading.atuacao == atuacao,
+                                                MetricReading.metrica == metrica, MetricReading.dia == dia, MetricReading.fonte == fonte))
+    if row:
+        row.valor = valor
+    else:
+        db.add(MetricReading(workspace_id=ws.id, atuacao=atuacao, metrica=metrica, dia=dia, valor=valor, fonte=fonte))
+
+
+def placar(db: Db, ws: Workspace, atuacao: str) -> list[dict]:
+    """Cada meta com a leitura mais recente (legado/execução vencem scanner no mesmo dia) e o status."""
+    ult: dict[str, MetricReading] = {}
+    for r in leituras(db, ws, atuacao):
+        atual = ult.get(r.metrica)
+        if atual is None or (r.dia > atual.dia) or (r.dia == atual.dia and atual.fonte == "scanner"):
+            ult[r.metrica] = r
+    out = []
+    for g in db.scalars(select(Goal).where(Goal.workspace_id == ws.id, Goal.atuacao == atuacao).order_by(Goal.metrica)):
+        r = ult.get(g.metrica)
+        st = "sem_dado" if r is None else ("ok" if (r.valor >= g.alvo if g.direcao == "min" else r.valor <= g.alvo) else "fora")
+        out.append({"id": str(g.id), "metrica": g.metrica, "periodo": g.periodo, "alvo": g.alvo, "direcao": g.direcao,
+                    "unidade": g.unidade, "ativo": g.ativo, "origem": g.origem, "nota": g.nota,
+                    "valor": r.valor if r else None, "dia": r.dia if r else None, "fonte": r.fonte if r else None,
+                    "status": st if g.ativo else "inativa"})
+    return out
+
+
+# ------------------------------------------------------------------ handlers
+class Ctx:
+    def __init__(self, db: Db, ws: Workspace, a: dict, tarefa: dict, run: TaskRun, modo: str, plat, agora: datetime):
+        self.db, self.ws, self.a, self.t, self.run, self.modo, self.plat, self.agora = db, ws, a, tarefa, run, modo, plat, agora
+        self.p = tarefa.get("params") or {}
+        self.qtd = tarefa.get("quantidade")
+
+
+def _medir(c: Ctx) -> tuple[str, dict]:
+    s = _snap(c.db, c.ws)
+    m = medidas_scanner(c.a, s)
+    if s is None:
+        return "executada", {"aviso": "sem varredura do scanner; só relatos do legado entram no placar"}
+    dia = _dia_local(c.a, s.generated_at)
+    for k, v in m.items():
+        registrar_leitura(c.db, c.ws, c.a["id"], k, dia, v, "scanner")
+    c.db.flush()
+    pl = placar(c.db, c.ws, c.a["id"])
+    return "executada", {"medidas": m, "varredura": s.generated_at.isoformat(), "fora_da_meta": [x["metrica"] for x in pl if x["status"] == "fora"]}
+
+
+def _aprender_scanner(c: Ctx) -> tuple[str, dict]:
+    s = _snap(c.db, c.ws)
+    ids, _ = _escopo(c.a, s)
+    if not ids:
+        return "executada", {"aviso": "sem varredura ou sem caixas no escopo"}
+    novos, vistos = 0, 0
+    for o in s.summary.get("openings", []):
+        if o.get("inbox_id") not in ids or (o.get("enviadas") or 0) < 30:
+            continue
+        vistos += 1
+        ev = {k: o.get(k) for k in ("inbox", "enviadas", "taxa_resposta", "taxa_positiva", "taxa_optout", "taxa_reclamacao",
+                                    "taxa_falha", "taxa_leitura")} | {"varredura": s.generated_at.isoformat()}
+        texto = o["abertura"]
+        if PROIBIDO.search(_norm(texto)) or (o.get("taxa_reclamacao") or 0) >= 0.01:
+            tipo, peso = "mensagem_proibida", 10.0
+        elif (o.get("taxa_resposta") or 0) >= 0.08:
+            tipo, peso = "mensagem_vencedora", round((o.get("taxa_positiva") or 0) * 20 + (o.get("taxa_resposta") or 0) * 10, 2)
+        elif (o.get("taxa_resposta") or 0) < 0.02:
+            tipo, peso = "mensagem_fraca", 0.5
+        else:
+            continue
+        novos += aprender(c.db, c.ws, c.a["id"], tipo, texto, ev, f"scanner {s.generated_at:%Y-%m-%d}", "executor", peso)
+    return "executada", {"aberturas_avaliadas": vistos, "aprendizados_novos": novos}
+
+
+def _texto_aprendizados(c: Ctx) -> str:
+    linhas = []
+    for l in aprendizados(c.db, c.ws, c.a["id"]):
+        ev = l.evidencia or {}
+        extra = f" (resposta {ev['taxa_resposta']:.1%}, positiva {ev.get('taxa_positiva') or 0:.1%}, n={ev.get('enviadas')})" \
+            if ev.get("taxa_resposta") is not None else ""
+        linhas.append(f"- [{l.tipo}] {l.texto}{extra}")
+    return f"# Aprendizados · {c.a['nome']}\n" + "\n".join(linhas)
+
+
+def _rag(c: Ctx) -> tuple[str, dict]:
+    texto = _texto_aprendizados(c)
+    if c.modo != "on":
+        return "simulada", {"enviaria_caracteres": len(texto), "itens": texto.count("\n- ")}
+    if c.plat is None:
+        return "falhou", {"erro": "BX_BINARY_PLAT_KEY ausente"}
+    cid = c.plat.colecao(f"bx-{c.ws.slug}-{c.a['id']}", f"Aprendizados da atuação {c.a['nome']} ({c.ws.slug})")
+    c.plat.subir_texto(cid, f"aprendizados-{c.agora:%Y%m%d}.md", texto)
+    cfg = config(c.db, c.ws)
+    salvar_config(c.db, c.ws, rag={**cfg.get("rag", {}), c.a["id"]: cid})
+    return "executada", {"colecao": cid, "caracteres": len(texto)}
+
+
+def _candidatas(c: Ctx) -> list[dict]:
+    s = _snap(c.db, c.ws)
+    convs = conversas_do_escopo(c.a, s)
+    alvo = c.p.get("alvo", "esperando_nos")
+    corte = (s.generated_at.timestamp() if s else 0) - 86400 * int(c.p.get("dias_min", 0))
+    bloqueio = {"nao_contatar", "perdido", "perdido_valor", "fup_desligado", "cliente", "sem_interesse", "nao-ligar-nunca"}
+    out = []
+    for cv in convs:
+        if bloqueio & set(cv.get("labels") or []) or (cv.get("classes") or {}).get("optout"):
+            continue
+        if alvo == "esperando_nos" and cv.get("sem_resposta_nossa"):
+            out.append(cv)
+        elif alvo == "sem_resposta_deles" and cv.get("iniciada_por") == "nos" and not any(
+                m.get("de") == "contato" for m in cv.get("historico") or []) and (cv.get("ultima_atividade") or 0) <= corte:
+            out.append(cv)
+    abertos = set(c.db.scalars(select(ExecAction.destino_ref).where(ExecAction.workspace_id == c.ws.id,
+                                                                     ExecAction.atuacao == c.a["id"], ExecAction.status.in_(ABERTOS))))
+    out = [cv for cv in out if f"chatwoot:{cv['account_id']}/{cv['id']}" not in abertos]
+    out.sort(key=lambda cv: -(cv.get("ultima_atividade") or 0))
+    return out
+
+
+def _rascunhar(c: Ctx) -> tuple[str, dict]:
+    cands = _candidatas(c)[: c.qtd or 0]
+    if c.modo != "on":
+        return "simulada", {"candidatas": len(cands), "alvo": c.p.get("alvo")}
+    if c.plat is None:
+        return "falhou", {"erro": "BX_BINARY_PLAT_KEY ausente", "candidatas": len(cands)}
+    regras = _texto_aprendizados(c)
+    rag_id = config(c.db, c.ws).get("rag", {}).get(c.a["id"])
+    system = (f"Você escreve a PRÓXIMA mensagem do time comercial ({c.a['nome']}). Siga as regras do dono e os aprendizados "
+              "abaixo. Nunca diga que a pessoa pediu, se cadastrou ou demonstrou interesse. Uma mensagem curta, uma etapa "
+              "por vez, no idioma da conversa. Se a pessoa pediu para sair, responda apenas: NAO_ENVIAR.\n\n" + regras[:12000])
+    feitos, erros, bloqueados = 0, 0, 0
+    for cv in cands:
+        hist = "\n".join(f"{'NÓS' if m['de'] == 'nos' else 'CONTATO'}: {m.get('texto', '')}" for m in (cv.get("historico") or [])[-12:])
+        contexto = ""
+        try:
+            if rag_id:
+                contexto = "\n".join(c.plat.buscar(rag_id, hist[-1500:], 4))
+            texto = c.plat.chat(system, f"Contexto recuperado:\n{contexto}\n\nConversa:\n{hist}\n\nObjetivo: "
+                                        f"{'responder a última mensagem do contato' if c.p.get('alvo') == 'esperando_nos' else 'follow-up de quem não respondeu'}.")
+        except (BinaryPlatErro, KeyError, ValueError) as e:
+            erros += 1
+            c.run.erro = str(e)[:500]
+            continue
+        if not texto or "NAO_ENVIAR" in texto or PROIBIDO.search(_norm(texto)):
+            bloqueados += 1
+            continue
+        c.db.add(ExecAction(workspace_id=c.ws.id, atuacao=c.a["id"], run_id=c.run.id, tipo="mensagem", risco="R2",
+                            destino_ref=f"chatwoot:{cv['account_id']}/{cv['id']}", status="aguardando_aprovacao",
+                            expira_em=c.agora + timedelta(hours=20),
+                            conteudo={"texto": texto[:2000], "inbox_id": cv["inbox_id"], "alvo": c.p.get("alvo"),
+                                      "ultima_do_contato": mascarar(next((m["texto"] for m in reversed(cv.get("historico") or [])
+                                                                          if m.get("de") == "contato"), ""))[:300],
+                                      "contato": cv.get("contato"), "modelo": c.plat.model}))
+        feitos += 1
+    st = "falhou" if erros and not feitos else "executada"
+    return st, {"candidatas": len(cands), "rascunhos": feitos, "erros_ia": erros, "bloqueados_por_regra": bloqueados}
+
+
+def _ligacoes(c: Ctx) -> tuple[str, dict]:
+    s = _snap(c.db, c.ws)
+    convs = conversas_do_escopo(c.a, s)
+    fim = {"nao-ligar", "ligacao-feita", "ligacao-em-andamento", "ligacao-bloqueada", "nao_contatar"}
+    abertos = set(c.db.scalars(select(ExecAction.destino_ref).where(ExecAction.workspace_id == c.ws.id,
+                                                                     ExecAction.tipo == "ligacao", ExecAction.status.in_(ABERTOS))))
+    fila = []
+    for cv in convs:
+        labels = set(cv.get("labels") or [])
+        tent = int((cv.get("atributos") or {}).get("ligacao_tentativas") or 0)
+        ref = f"chatwoot:{cv['account_id']}/{cv['id']}"
+        if labels & fim or tent >= int(c.p.get("max_tentativas", 3)) or ref in abertos:
+            continue
+        if "ligar" in labels or (cv.get("classes") or {}).get("positivo"):
+            fila.append((cv, "etiqueta ligar" if "ligar" in labels else "resposta positiva", tent))
+    fila = fila[: c.qtd or 0]
+    if c.modo != "on":
+        return "simulada", {"na_fila": len(fila)}
+    for cv, motivo, tent in fila:
+        c.db.add(ExecAction(workspace_id=c.ws.id, atuacao=c.a["id"], run_id=c.run.id, tipo="ligacao", risco="R3",
+                            destino_ref=f"chatwoot:{cv['account_id']}/{cv['id']}", status="aguardando_aprovacao",
+                            expira_em=c.agora + timedelta(hours=8),
+                            conteudo={"motivo": motivo, "tentativa": tent + 1, "perfil": "europa" if cv["account_id"] == 8 else "binary_br",
+                                      "contato": cv.get("contato"), "acao_no_aprovar": "colocar etiqueta 'ligar' na conversa"}))
+    return "executada", {"na_fila": len(fila)}
+
+
+def _pautas(c: Ctx) -> tuple[str, dict]:
+    marcas = c.p.get("marcas") or {}
+    if c.modo != "on":
+        return "simulada", {"pautas": sum(marcas.values())}
+    if c.plat is None:
+        return "falhou", {"erro": "BX_BINARY_PLAT_KEY ausente"}
+    regras = _texto_aprendizados(c)
+    criadas = 0
+    for marca, n in marcas.items():
+        try:
+            bruto = c.plat.chat("Você é editor de conteúdo. Responda só JSON: lista de objetos {tema, gancho, legenda, cta}. "
+                                "Nada de promessa de retorno financeiro; fatos verificáveis.\n" + regras[:6000],
+                                f"Marca {marca}: gere {n} pautas para hoje.", 1500)
+            itens = json.loads(bruto[bruto.find("["): bruto.rfind("]") + 1])
+        except (BinaryPlatErro, ValueError) as e:
+            c.run.erro = str(e)[:500]
+            continue
+        for it in itens[: int(n)]:
+            c.db.add(ExecAction(workspace_id=c.ws.id, atuacao=c.a["id"], run_id=c.run.id, tipo="post", risco="R3",
+                                destino_ref=f"marca:{marca}", status="aguardando_aprovacao", conteudo={"marca": marca, **it}))
+            criadas += 1
+    return ("executada" if criadas else "falhou"), {"pautas": criadas}
+
+
+def _video(c: Ctx) -> tuple[str, dict]:
+    return "aguardando_opus", {"marcas": c.p.get("marcas") or {}, "instrucao": "sessão Claude Opus: rodar a fábrica (/play) "
+                               "com as pautas aprovadas; Binary IG e produto novo só com o aprovado do dono"}
+
+
+def _legado(c: Ctx) -> tuple[str, dict]:
+    met = c.p.get("metrica")
+    dia = _dia_local(c.a, c.agora)
+    r = c.db.scalar(select(MetricReading).where(MetricReading.workspace_id == c.ws.id, MetricReading.atuacao == c.a["id"],
+                                                MetricReading.metrica == met, MetricReading.dia == dia, MetricReading.fonte != "scanner"))
+    if r is None:
+        return "aguardando_legado", {"metrica": met, "dia": dia, "esperado_ate": c.qtd, "regra": c.p.get("regra")}
+    return "executada", {"metrica": met, "valor": r.valor, "teto": c.qtd, "acima_do_teto": c.qtd is not None and r.valor > c.qtd}
+
+
+def _enriquecer(c: Ctx) -> tuple[str, dict]:
+    from bx.api.prospect import search_factory
+    from bx.prospect.service import enriquecer
+    r = enriquecer(c.db, c.ws, search_factory, None, limite=c.qtd)
+    return ("executada" if r.get("modo") == "on" else "simulada"), r
+
+
+def _relatorio(c: Ctx) -> tuple[str, dict]:
+    pl = placar(c.db, c.ws, c.a["id"])
+    fora = [f"{x['metrica']} {x['valor']} (meta {'≥' if x['direcao'] == 'min' else '≤'} {x['alvo']})" for x in pl if x["status"] == "fora"]
+    hoje = c.agora - timedelta(hours=24)
+    runs = dict(c.db.execute(select(TaskRun.status, func.count()).where(TaskRun.workspace_id == c.ws.id, TaskRun.atuacao == c.a["id"],
+                                                                         TaskRun.started_at >= hoje).group_by(TaskRun.status)).all())
+    base = {"fora_da_meta": fora, "execucoes_24h": runs}
+    if c.modo != "on" or c.plat is None:
+        return "executada", base | {"texto": ("Tudo dentro da meta." if not fora else "Fora da meta: " + "; ".join(fora))}
+    try:
+        base["texto"] = c.plat.chat("Analista de operação comercial. 5 linhas: o que bateu, o que não bateu, uma ação para amanhã.",
+                                    json.dumps({"atuacao": c.a["nome"], "placar": pl, "execucoes": runs}, ensure_ascii=False), 500)
+    except BinaryPlatErro as e:
+        base["texto"], c.run.erro = "Fora da meta: " + "; ".join(fora), str(e)[:300]
+    return "executada", base
+
+
+HANDLERS = {"medir_metas": _medir, "atualizar_aprendizados": _aprender_scanner, "sincronizar_rag": _rag,
+            "rascunhar_respostas": _rascunhar, "fila_ligacoes": _ligacoes, "gerar_pautas": _pautas, "video_opus": _video,
+            "verificar_legado": _legado, "enriquecer_prospeccao": _enriquecer, "relatorio_diario": _relatorio}
+
+
+# ------------------------------------------------------------------ batimento
+def executar_tarefa(db: Db, ws: Workspace, a: dict, plano: ActuationPlan, t: dict, slot: str, m: str, plat, agora: datetime) -> TaskRun | None:
+    run = TaskRun(workspace_id=ws.id, atuacao=a["id"], tarefa_id=t["id"], tipo=t["tipo"], plano_versao=plano.versao,
+                  slot=slot, modo=m, status="pulada", started_at=agora)
+    try:
+        with db.begin_nested():
+            db.add(run)
+            db.flush()
+    except IntegrityError:
+        return None  # outra instância já pegou este slot
+    try:
+        with db.begin_nested():
+            run.status, run.resultado = HANDLERS[t["tipo"]](Ctx(db, ws, a, t, run, m, plat, agora))
+    except Exception as e:  # noqa: BLE001 — uma tarefa que falha não derruba as outras
+        run.status, run.erro = "falhou", f"{type(e).__name__}: {str(e)[:400]}"
+    run.finished_at = datetime.now(timezone.utc)
+    return run
+
+
+def tick(db: Db, agora: datetime | None = None, plat_factory=None) -> dict:
+    """Uma batida: para cada workspace com o executor ligado, roda as tarefas devidas agora."""
+    agora = agora or datetime.now(timezone.utc)
+    feitas = 0
+    for ws in db.scalars(select(Workspace)):
+        if modo(db, ws) == "off":
+            continue
+        plat = None
+        for a in do_workspace(ws.slug):
+            m = modo(db, ws, a["id"])
+            p = plano_ativo(db, ws, a["id"])
+            if m == "off" or p is None:
+                continue
+            for t in p.tarefas:
+                if not t.get("ativa", True):
+                    continue
+                slot = devido(t["agenda"], agora, a["fuso"])
+                if not slot:
+                    continue
+                if plat is None and m == "on" and plat_factory:
+                    plat = plat_factory()
+                if executar_tarefa(db, ws, a, p, t, slot, m, plat, agora):
+                    feitas += 1
+        db.commit()
+    return {"tarefas": feitas, "em": agora.isoformat()}
+
+
+# ------------------------------------------------------------------ pacote para a sessão Claude (Opus)
+def analise(db: Db, ws: Workspace, dias: int = 7) -> dict:
+    """Tudo que a sessão de análise precisa para decidir, sem telefone/e-mail. Conversas não entram, só agregados."""
+    desde = datetime.now(timezone.utc) - timedelta(days=dias)
+    s = _snap(db, ws)
+    cfg = config(db, ws)
+    out = {"workspace": ws.slug, "gerado_em": datetime.now(timezone.utc).isoformat(), "modo_executor": modo(db, ws),
+           "autonomia_claude": cfg["autonomia_claude"], "varredura": s.generated_at.isoformat() if s else None,
+           "tipos_de_tarefa": TIPOS, "como_propor": {
+               "rota": f"POST /api/w/{ws.slug}/executor/planos", "corpo": {"atuacao": "id", "racional": "por que, com números",
+               "tarefas": "lista completa (substitui o plano): {id, tipo, quantidade, agenda{dias, horarios | intervalo_min+janela}, params}"},
+               "regras": "quantidade ≤ tetos; vídeo só tipo video_opus; mensagem proibida nunca; o plano só vale aprovado"},
+           "atuacoes": []}
+    for a in do_workspace(ws.slug):
+        p = plano_ativo(db, ws, a["id"])
+        props = db.scalars(select(ActuationPlan).where(ActuationPlan.workspace_id == ws.id, ActuationPlan.atuacao == a["id"],
+                                                       ActuationPlan.status == "proposto"))
+        runs = db.execute(select(TaskRun.tarefa_id, TaskRun.status, func.count()).where(
+            TaskRun.workspace_id == ws.id, TaskRun.atuacao == a["id"], TaskRun.started_at >= desde)
+            .group_by(TaskRun.tarefa_id, TaskRun.status)).all()
+        erros = db.execute(select(TaskRun.tarefa_id, TaskRun.erro).where(
+            TaskRun.workspace_id == ws.id, TaskRun.atuacao == a["id"], TaskRun.erro.is_not(None), TaskRun.started_at >= desde)
+            .order_by(TaskRun.started_at.desc()).limit(5)).all()
+        outbox = dict(db.execute(select(ExecAction.status, func.count()).where(
+            ExecAction.workspace_id == ws.id, ExecAction.atuacao == a["id"], ExecAction.created_at >= desde)
+            .group_by(ExecAction.status)).all())
+        rejeicoes = [r for (r,) in db.execute(select(ExecAction.motivo).where(
+            ExecAction.workspace_id == ws.id, ExecAction.atuacao == a["id"], ExecAction.status == "rejeitado",
+            ExecAction.motivo.is_not(None)).order_by(ExecAction.updated_at.desc()).limit(10))]
+        resultados = [{"tipo": x.tipo, "resultado": x.resultado} for x in db.scalars(select(ExecAction).where(
+            ExecAction.workspace_id == ws.id, ExecAction.atuacao == a["id"], ExecAction.status.in_(("enviado", "falhou")),
+            ExecAction.updated_at >= desde).limit(50))]
+        opus = [{"run": r.id, "slot": r.slot, "resultado": r.resultado} for r in db.scalars(select(TaskRun).where(
+            TaskRun.workspace_id == ws.id, TaskRun.atuacao == a["id"], TaskRun.status == "aguardando_opus")
+            .order_by(TaskRun.started_at.desc()).limit(10))]
+        ids, _ = _escopo(a, s)
+        aberturas = [{k: o.get(k) for k in ("inbox", "abertura", "enviadas", "taxa_resposta", "taxa_positiva", "taxa_optout",
+                                            "taxa_reclamacao", "taxa_falha", "taxa_leitura")}
+                     for o in (s.summary.get("openings", []) if s else []) if o.get("inbox_id") in ids]
+        out["atuacoes"].append({
+            "id": a["id"], "nome": a["nome"], "fuso": a["fuso"], "repos": a["repos"], "ferramentas": a["ferramentas"],
+            "tetos": a["tetos"], "placar": placar(db, ws, a["id"]),
+            "plano_ativo": {"versao": p.versao, "tarefas": p.tarefas, "racional": p.racional} if p else None,
+            "propostas_pendentes": [{"id": str(x.id), "versao": x.versao, "autor": x.autor} for x in props],
+            "execucoes": [{"tarefa": t, "status": st, "n": n} for t, st, n in runs],
+            "erros_recentes": [{"tarefa": t, "erro": e} for t, e in erros],
+            "outbox": outbox, "motivos_de_rejeicao": rejeicoes, "resultados_de_envio": resultados,
+            "aguardando_opus": opus, "aberturas_scanner": aberturas,
+            "aprendizados": [{"tipo": l.tipo, "texto": l.texto, "evidencia": l.evidencia, "peso": l.peso}
+                             for l in aprendizados(db, ws, a["id"], 40)],
+        })
+    return out
+
+
+def dataset_treino(db: Db, ws: Workspace, atuacao: str) -> list[dict]:
+    """Pares para treino (Forja): só o que foi aprovado e enviado, com os aprendizados como sistema. Sem contato."""
+    sistema = "\n".join(f"[{l.tipo}] {l.texto}" for l in aprendizados(db, ws, atuacao, 40) if l.tipo != "mensagem_fraca")
+    out = []
+    for x in db.scalars(select(ExecAction).where(ExecAction.workspace_id == ws.id, ExecAction.atuacao == atuacao,
+                                                 ExecAction.tipo == "mensagem", ExecAction.status == "enviado")):
+        out.append({"messages": [{"role": "system", "content": sistema},
+                                 {"role": "user", "content": mascarar(x.conteudo.get("ultima_do_contato") or "(primeiro contato)")},
+                                 {"role": "assistant", "content": mascarar(x.conteudo.get("texto") or "")}],
+                    "resultado": x.resultado.get("desfecho")})
+    for l in aprendizados(db, ws, atuacao, 200):
+        if l.tipo == "mensagem_vencedora":
+            out.append({"messages": [{"role": "system", "content": sistema}, {"role": "user", "content": "(primeiro contato)"},
+                                     {"role": "assistant", "content": l.texto}], "resultado": l.evidencia})
+    return out
+

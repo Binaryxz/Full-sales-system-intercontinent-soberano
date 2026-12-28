@@ -28,7 +28,7 @@ NOTES = {("retail", "br"): "Priorizar parceiros/agências antes de escalar outbo
          ("retail", "de"): "Priorizar parceiros/agências antes de escalar outbound.",
          ("agro", "gb"): "CPR e tokenização não são mensagem de abertura padrão na Europa.",
          ("agro", "de"): "CPR e tokenização não são mensagem de abertura padrão na Europa."}
-INTEGRATIONS = ["chatwoot", "wati", "meta_whatsapp", "twenty", "instagram", "elevenlabs", "email", "anthropic", "polimata", "radar_ai", "social", "prospect", "scanner"]
+INTEGRATIONS = ["chatwoot", "wati", "meta_whatsapp", "twenty", "instagram", "elevenlabs", "email", "anthropic", "polimata", "radar_ai", "social", "prospect", "scanner", "executor"]
 
 
 def _ws(db: Db, slug: str, name: str, demo: bool = False) -> Workspace:
@@ -100,7 +100,9 @@ def seed(db: Db) -> dict[str, Workspace]:
     n = load_catalog(db, {"binary": binary, "core": core})
     from bx.radar.seed import seed_radar
     radar = seed_radar(db, binary)  # radar só no workspace Binary; a Core não recebe inteligência da Binary
-    audit(db, "system", "seed", detail={"catalog_items_new": n, "radar": radar})
+    from bx.executor.service import semear
+    executor = {"binary": semear(db, binary), "core": semear(db, core)}  # metas, plano v1 e aprendizados dos repositórios
+    audit(db, "system", "seed", detail={"catalog_items_new": n, "radar": radar, "executor": executor})
     return {"binary": binary, "core": core}
 
 

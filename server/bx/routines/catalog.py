@@ -111,7 +111,7 @@ ROTINAS: list[dict] = [
             "Responder tudo que chegou (roteiro da Aline).",
             "Follow-up Wati: quem recebeu `disparo_utility23` há 2+ dias, leu e não respondeu → `utility_2_both_2` "
             "com o E1 da Aline. `fup_1` (marketing) proibido.",
-            "Follow-up caixa new (`fup_scan_new.py`): só com OK do Gabriel (check-box), 1 a cada 7 dias.",
+            "Follow-up caixa new (`fup_scan_new.py`): só com OK do closer (check-box), 1 a cada 7 dias.",
             "Disparo novo (A/B só utility): `ab.py avaliar` → montar ~400 → `enviar2.py` em lotes de 50 → registrar.",
             "Relatório: enviados, respostas, horários oferecidos, quem escolheu horário, placar vs meta 3.",
         ],
@@ -120,9 +120,9 @@ ROTINAS: list[dict] = [
         "metricas": ["placar_wati.jsonl (lead escolheu horário)", "resposta humana em 3 dias", "undeliverable"],
         "regras_dono": [
             "Roteiro da Aline na ordem: E1 solução → E2 confirmação + E3 prazo → E4 preço (Fintech OS a partir de "
-            "R$ 30 mil; gateway R$ 17 mil; Tech Ops R$ 6 mil / R$ 14 mil) + E5 dois horários → E6 avisar o Gabriel.",
+            "R$ 30 mil; gateway R$ 17 mil; Tech Ops R$ 6 mil / R$ 14 mil) + E5 dois horários → E6 avisar o closer.",
             "Nunca confirmar reunião; nunca passar por cima da Aline (5 dias); continuar onde o lead parou.",
-            "Lista de não-follow-up (nao_fup.txt), recusas, perto_de_fechar, Igor (Serviços Med).",
+            "Lista de não-follow-up (nao_fup.txt), recusas, perto_de_fechar, clientes em negociação específica.",
         ],
         "funcionou": ["Utility curto no 1º contato: 19,9–20,8% de resposta humana em 3 dias (outubro).",
                       "Dois horários já na mensagem: 9,3% escolheram horário.",
@@ -141,7 +141,7 @@ ROTINAS: list[dict] = [
         "origem": "agent_monitor: operacao/PLAYBOOK.md, scripts/rodada.py, rodada_cw.py, resp_chatwoot.py",
         "canal": "Wati + Chatwoot (66, 107, 58)", "quando": "Dias úteis, de hora em hora 9h–18h (CLAUDE.md) / a cada 2 h (PLAYBOOK).",
         "passos": ["`rodada.py` e `rodada_cw.py`", "Responder pelo roteiro (uma etapa por mensagem)",
-                   "Lead escolheu horário → placar + aviso ao Gabriel", "Recusa → agradecer uma vez e marcar."],
+                   "Lead escolheu horário → placar + aviso ao closer", "Recusa → agradecer uma vez e marcar."],
         "travas": ["Aline escreveu nos últimos 5 dias → não entrar.", "Etiquetas perdido*/cliente/fup_desligado → não enviar.",
                    "Fora da janela de 24 h só modelo (NovoSales: service_status_update; NewSales3: nenhum utility)."],
         "metricas": ["leads esperando 20+ min"], "regras_dono": ["Só o Wati conta no placar."],
@@ -154,7 +154,7 @@ ROTINAS: list[dict] = [
         "canal": "Chatwoot caixas 59/58 (e 66 se vencer)", "quando": "Medição em toda rodada da manhã.",
         "passos": ["A/B do final: S1 \"Ainda faz sentido para você?\" × S2 \"Quer que eu faça uma simulação…\"",
                    "Resposta ≥ 5% → expandir para as 248 da NovoSales em lotes de 50 com nova mini variação."],
-        "travas": ["Envio em massa para conversas antigas só com confirmação explícita do Gabriel."],
+        "travas": ["Envio em massa para conversas antigas só com confirmação explícita do closer."],
         "metricas": ["resposta por braço"], "regras_dono": ["Duplicar o que dá certo com mini variações e medir."],
         "funcionou": [], "falhou": [],
         "plataforma": {"estado": "pendente", "onde": "Campanha + aprovação (fase 2)."},

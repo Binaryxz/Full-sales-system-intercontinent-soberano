@@ -34,6 +34,10 @@ PERMISSIONS: dict[str, frozenset[str]] = {
     "ai.act": frozenset({"admin", "director"}),
     "ai.train": frozenset({"admin", "director", "data_steward"}),
     "radar.write": frozenset({"admin", "director", "analyst"}),
+    "executor.read": frozenset({"admin", "director", "approver", "operator", "analyst"}),
+    "executor.write": frozenset({"admin", "director"}),
+    "executor.approve": frozenset({"admin", "director", "approver"}),
+    "executor.agentes": frozenset({"admin", "director"}),
     # Aprovar post para publicação é decisão de dono/diretor (regra da fábrica: aprovação explícita).
     "social.approve": frozenset({"admin", "director"}),
     # Leads e conversas têm dado pessoal: só quem trabalha com eles (sem viewer/approver).

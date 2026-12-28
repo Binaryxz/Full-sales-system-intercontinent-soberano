@@ -27,6 +27,13 @@ class Settings(BaseSettings):
     radar_ai_url: str = "https://binaryplat.app.runonflux.io/v1"
     radar_ai_key: SecretStr | None = None
     radar_ai_model: str = "binary-abliterated-flash"
+    # Binary plat como executor (chat + RAG). Chave no cofre, com política só de chat/RAG (sem carteira).
+    binary_plat_url: str = "https://binaryplat.app.runonflux.io/v1"
+    binary_plat_key: SecretStr | None = None
+    binary_plat_model: str = "binary-abliterated-flash"
+    # Heartbeat do executor: liga o laço em segundo plano (padrão desligado; o modo de cada workspace manda).
+    executor_heartbeat: bool = False
+    executor_tick_s: int = 60
     # Agendador do radar dentro da API (uma instância por vez, por advisory lock no Postgres).
     radar_scheduler: bool = False
     radar_tick_seconds: int = 60

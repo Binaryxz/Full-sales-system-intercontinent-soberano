@@ -589,3 +589,154 @@ class ScanSnapshot(Base):
     conversations: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
     created_by: Mapped[str] = mapped_column(String(254), nullable=False)
     created_at: Mapped[datetime] = _created()
+
+
+# ---------------------------------------------------------------- executor (heartbeat, metas, planos, aprendizado)
+PLAN_STATUS = ("proposto", "ativo", "rejeitado", "substituido")
+RUN_STATUS = ("pulada", "simulada", "executada", "falhou", "aguardando_opus", "aguardando_legado")
+ACTION_STATUS = ("rascunho", "aguardando_aprovacao", "aprovado", "em_envio", "enviado", "rejeitado", "falhou", "expirado")
+
+
+class Goal(Base):
+    """Meta configurável por atuação. `direcao`: min (atingir pelo menos) ou max (teto que não pode passar)."""
+    __tablename__ = "exec_goal"
+    __table_args__ = (UniqueConstraint("workspace_id", "atuacao", "metrica", "periodo"),
+                      CheckConstraint("direcao in ('min','max')", name="ck_goal_direcao"),
+                      CheckConstraint("periodo in ('dia','semana','mes')", name="ck_goal_periodo"))
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    atuacao: Mapped[str] = mapped_column(String(60), nullable=False)
+    metrica: Mapped[str] = mapped_column(String(60), nullable=False)
+    periodo: Mapped[str] = mapped_column(String(10), nullable=False, default="dia")
+    alvo: Mapped[float] = mapped_column(nullable=False)
+    unidade: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    direcao: Mapped[str] = mapped_column(String(3), nullable=False, default="min")
+    ativo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    origem: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    nota: Mapped[str | None] = mapped_column(Text)
+    updated_by: Mapped[str] = mapped_column(String(254), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+    created_at: Mapped[datetime] = _created()
+
+
+class ActuationPlan(Base):
+    """Plano versionado de uma atuação: lista de tarefas (tipo, quantidade, agenda, executor, params)."""
+    __tablename__ = "exec_plan"
+    __table_args__ = (UniqueConstraint("workspace_id", "atuacao", "versao"),
+                      CheckConstraint(f"status in {PLAN_STATUS}", name="ck_plan_status"),
+                      Index("ix_exec_plan_ativo", "workspace_id", "atuacao", "status"))
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    atuacao: Mapped[str] = mapped_column(String(60), nullable=False)
+    versao: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(12), nullable=False)
+    tarefas: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+    racional: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    autor: Mapped[str] = mapped_column(String(254), nullable=False)
+    autor_tipo: Mapped[str] = mapped_column(String(10), nullable=False)  # seed | claude | humano
+    decidido_por: Mapped[str | None] = mapped_column(String(254))
+    decidido_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    motivo_decisao: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+
+
+class Learning(Base):
+    """Banco de aprendizado por atuação: o que funcionou, o que é proibido, regras do dono, objeções."""
+    __tablename__ = "exec_learning"
+    __table_args__ = (UniqueConstraint("workspace_id", "atuacao", "chave"), Index("ix_exec_learning_at", "workspace_id", "atuacao", "status"))
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    atuacao: Mapped[str] = mapped_column(String(60), nullable=False)
+    tipo: Mapped[str] = mapped_column(String(30), nullable=False)
+    texto: Mapped[str] = mapped_column(Text, nullable=False)
+    evidencia: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
+    peso: Mapped[float] = mapped_column(nullable=False, default=1.0)
+    fonte: Mapped[str] = mapped_column(String(300), nullable=False)
+    status: Mapped[str] = mapped_column(String(10), nullable=False, default="ativo")
+    chave: Mapped[str] = mapped_column(String(64), nullable=False)  # hash do texto normalizado (idempotência)
+    created_by: Mapped[str] = mapped_column(String(254), nullable=False)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class TaskRun(Base):
+    """Uma execução de tarefa num horário (slot). Único por slot: várias instâncias não duplicam."""
+    __tablename__ = "exec_task_run"
+    __table_args__ = (UniqueConstraint("workspace_id", "atuacao", "tarefa_id", "slot"),
+                      CheckConstraint(f"status in {RUN_STATUS}", name="ck_run_status"),
+                      Index("ix_exec_run_recent", "workspace_id", "started_at"))
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    atuacao: Mapped[str] = mapped_column(String(60), nullable=False)
+    tarefa_id: Mapped[str] = mapped_column(String(60), nullable=False)
+    tipo: Mapped[str] = mapped_column(String(40), nullable=False)
+    plano_versao: Mapped[int] = mapped_column(Integer, nullable=False)
+    slot: Mapped[str] = mapped_column(String(40), nullable=False)
+    modo: Mapped[str] = mapped_column(String(12), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    resultado: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
+    erro: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ExecAction(Base):
+    """Outbox: o que o executor quer fazer fora da plataforma. Envio só aprovado e por quem tem a ferramenta."""
+    __tablename__ = "exec_action"
+    __table_args__ = (CheckConstraint(f"status in {ACTION_STATUS}", name="ck_action_status"),
+                      CheckConstraint("risco in ('R0','R1','R2','R3','R4')", name="ck_action_risco"),
+                      Index("ix_exec_action_q", "workspace_id", "status", "atuacao"))
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    atuacao: Mapped[str] = mapped_column(String(60), nullable=False)
+    run_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("exec_task_run.id", ondelete="SET NULL"))
+    tipo: Mapped[str] = mapped_column(String(30), nullable=False)
+    risco: Mapped[str] = mapped_column(String(2), nullable=False)
+    destino_ref: Mapped[str | None] = mapped_column(String(120))
+    conteudo: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(22), nullable=False)
+    decidido_por: Mapped[str | None] = mapped_column(String(254))
+    decidido_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    motivo: Mapped[str | None] = mapped_column(Text)
+    resultado: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
+    expira_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class MetricReading(Base):
+    """Valor medido de uma métrica num dia (vem do scanner, das execuções ou do agente legado)."""
+    __tablename__ = "exec_metric"
+    __table_args__ = (UniqueConstraint("workspace_id", "atuacao", "metrica", "dia", "fonte"),)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    atuacao: Mapped[str] = mapped_column(String(60), nullable=False)
+    metrica: Mapped[str] = mapped_column(String(60), nullable=False)
+    dia: Mapped[str] = mapped_column(String(10), nullable=False)  # AAAA-MM-DD no fuso da atuação
+    valor: Mapped[float] = mapped_column(nullable=False)
+    fonte: Mapped[str] = mapped_column(String(40), nullable=False)
+    created_at: Mapped[datetime] = _created()
+
+
+class AgentToken(Base):
+    """Credencial de máquina (sessão Claude, agente legado). Só o hash fica guardado; vale para um workspace."""
+    __tablename__ = "agent_token"
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    nome: Mapped[str] = mapped_column(String(80), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    perms: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+    created_by: Mapped[str] = mapped_column(String(254), nullable=False)
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ExecutorBeat(Base):
+    """Batimento de cada instância do executor."""
+    __tablename__ = "exec_beat"
+    instancia: Mapped[str] = mapped_column(String(80), primary_key=True)
+    ultimo: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ticks: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    info: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)

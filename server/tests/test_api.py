@@ -648,3 +648,142 @@ def test_scanner_import_isolation_and_live_gate(app_client):
     ids = {r["id"] for r in rot["rotinas"]}
     assert "binary_manha_wati" in ids and "core_disparo_manha" not in ids and rot["requisitos"]
     assert "core_disparo_manha" in {r["id"] for r in login(app_client, "core2@corebr.io").get("/api/w/core/rotinas").json()["rotinas"]}
+
+
+class FakePlat:
+    model = "fake"
+
+    def __init__(self, texto="Oi! Posso te mandar a proposta do Fintech OS com dois horários para conversarmos?"):
+        self.texto, self.chamadas = texto, []
+
+    def chat(self, system, user, max_tokens=900):
+        self.chamadas.append(user)
+        return self.texto
+
+    def buscar(self, cid, q, k=5):
+        return []
+
+    def colecao(self, nome, desc=""):
+        return "col-1"
+
+    def subir_texto(self, cid, nome, texto):
+        return {"ok": True}
+
+
+def test_executor_metas_planos_outbox_tokens_e_analise(app_client):
+    import json as _json
+    from datetime import datetime, timezone
+    import bx.api.executor as EX
+    from bx.db.session import factory
+    from bx.executor.service import tick
+    d = login(app_client, "diretor@binaryxz.com")
+    v = d.get("/api/w/binary/executor").json()
+    ids = {a["id"] for a in v["atuacoes"]}
+    assert {"binary_sdr_whatsapp", "europa_whatsapp", "voz_ligacoes", "social_selling", "social_conteudo"} <= ids
+    assert not ids & {"core_outbound", "core_lista"} and v["modo"] == "off"
+    sdr = next(a for a in v["atuacoes"] if a["id"] == "binary_sdr_whatsapp")
+    assert sdr["plano"]["versao"] == 1 and sdr["plano"]["autor_tipo"] == "seed"
+    assert any(c["nome"] == "BX_BINARY_PLAT_KEY" and c["configurada"] is False for c in sdr["credenciais"])
+    apr = d.get("/api/w/binary/executor/aprendizados?atuacao=binary_sdr_whatsapp").json()["itens"]
+    assert any(l["tipo"] == "regra_dono" for l in apr)
+    # metas configuráveis
+    r = d.post("/api/w/binary/executor/metas", json={"atuacao": "binary_sdr_whatsapp", "metrica": "agendamentos", "alvo": 5}, headers=H)
+    assert r.status_code == 200
+    m = {x["metrica"]: x for x in d.get("/api/w/binary/executor/metas?atuacao=binary_sdr_whatsapp").json()["binary_sdr_whatsapp"]}
+    assert m["agendamentos"]["alvo"] == 5 and m["agendamentos"]["status"] == "sem_dado"
+    assert d.post("/api/w/binary/executor/metas", json={"atuacao": "core_outbound", "metrica": "x_y", "alvo": 1}, headers=H).status_code == 422
+    # tokens de agente: mostrado uma vez, só no workspace dele
+    tk = d.post("/api/w/binary/executor/tokens", json={"nome": "claude-opus", "perms": ["executor.read", "executor.propose", "executor.report"]}, headers=H).json()
+    assert tk["token"].startswith("bxa_")
+    assert all("token" not in t for t in d.get("/api/w/binary/executor/tokens").json()["itens"])
+    A = {"Authorization": f"Bearer {tk['token']}"}
+    app_client.cookies.clear()
+    assert app_client.get("/api/w/core/executor", headers=A).status_code == 404
+    assert app_client.get("/api/w/binary/executor/tokens", headers=A).status_code == 403  # rota só de pessoa
+    assert app_client.post("/api/w/binary/executor/tokens", headers={"Authorization": "Bearer bxa_falso"}, json={}).status_code == 401
+    # Claude propõe: teto recusado; válido vira proposto; só humano aprova
+    plano = _json.loads(_json.dumps(sdr["plano"]["tarefas"]))
+    plano[3]["quantidade"] = 999
+    r = app_client.post("/api/w/binary/executor/planos", headers=A, json={"atuacao": "binary_sdr_whatsapp", "racional": "subir rascunhos", "tarefas": plano})
+    assert r.status_code == 422 and "teto" in r.json()["detail"]
+    plano[3]["quantidade"] = 60
+    plano.append({"id": "video", "tipo": "video_opus", "quantidade": 1, "agenda": {"dias": "1-5", "horarios": ["08:30"]}})
+    r = app_client.post("/api/w/binary/executor/planos", headers=A, json={"atuacao": "binary_sdr_whatsapp",
+                        "racional": "6 esperando no scanner; dobrar rascunhos por hora", "tarefas": plano})
+    assert r.status_code == 200 and r.json()["status"] == "proposto" and r.json()["autor_tipo"] == "claude"
+    pid = r.json()["id"]
+    assert app_client.post(f"/api/w/binary/executor/planos/{pid}/decisao", headers=A, json={"aprovar": True}).status_code == 403
+    d = login(app_client, "diretor@binaryxz.com")
+    assert d.post(f"/api/w/binary/executor/planos/{pid}/decisao", json={"aprovar": True}, headers=H).json()["status"] == "ativo"
+    hist = {p["versao"]: p["status"] for p in d.get("/api/w/binary/executor/planos?atuacao=binary_sdr_whatsapp").json()["itens"]}
+    assert hist == {1: "substituido", 2: "ativo"}
+    # off recusa rodar; dry_run mede sem chamar IA nem criar outbox
+    assert d.post("/api/w/binary/executor/rodar", json={"atuacao": "binary_sdr_whatsapp", "tarefa": "medir"}, headers=H).status_code == 409
+    d.patch("/api/w/binary/integrations/executor", json={"mode": "dry_run", "reason": "homologação"}, headers=H)
+    d.post("/api/w/binary/scanner/importar", files={"arquivo": ("s.json", _json.dumps(SNAP), "application/json")}, headers=H)
+    r = d.post("/api/w/binary/executor/rodar", json={"atuacao": "binary_sdr_whatsapp", "tarefa": "medir"}, headers=H).json()
+    assert r["status"] == "executada" and r["resultado"]["medidas"]["esperando_resposta"] == 6
+    m = {x["metrica"]: x for x in d.get("/api/w/binary/executor/metas?atuacao=binary_sdr_whatsapp").json()["binary_sdr_whatsapp"]}
+    assert m["esperando_resposta"]["status"] == "fora" and m["esperando_resposta"]["fonte"] == "scanner"
+    r = d.post("/api/w/binary/executor/rodar", json={"atuacao": "binary_sdr_whatsapp", "tarefa": "pendentes"}, headers=H).json()
+    assert r["status"] == "simulada" and r["resultado"]["candidatas"] == 1
+    assert d.get("/api/w/binary/executor/outbox").json()["itens"] == []
+    # on: Binary plat rascunha → outbox aguardando aprovação; texto proibido é descartado
+    d.patch("/api/w/binary/integrations/executor", json={"mode": "on", "reason": "teste"}, headers=H)
+    EX._plat_factory = lambda: FakePlat("Olá! Vimos seu interesse no Fintech OS")
+    try:
+        r = d.post("/api/w/binary/executor/rodar", json={"atuacao": "binary_sdr_whatsapp", "tarefa": "pendentes"}, headers=H).json()
+        assert r["resultado"]["bloqueados_por_regra"] == 1 and r["resultado"]["rascunhos"] == 0
+        fake = FakePlat()
+        EX._plat_factory = lambda: fake
+        r = d.post("/api/w/binary/executor/rodar", json={"atuacao": "binary_sdr_whatsapp", "tarefa": "pendentes"}, headers=H).json()
+    finally:
+        EX._plat_factory = None
+    assert r["resultado"]["rascunhos"] == 1 and "quanto custa" in fake.chamadas[0]
+    acao = d.get("/api/w/binary/executor/outbox").json()["itens"][0]
+    assert acao["status"] == "aguardando_aprovacao" and acao["risco"] == "R2" and acao["destino_ref"] == "chatwoot:2/501"
+    assert d.post(f"/api/w/binary/executor/outbox/{acao['id']}/decisao", json={"aprovar": False}, headers=H).status_code == 422
+    assert d.post(f"/api/w/binary/executor/outbox/{acao['id']}/decisao", json={"aprovar": True, "texto": "Recebemos sua solicitação!"}, headers=H).status_code == 422
+    assert d.post(f"/api/w/binary/executor/outbox/{acao['id']}/decisao", json={"aprovar": True}, headers=H).json()["status"] == "aprovado"
+    # o agente que tem a ferramenta pega e relata
+    app_client.cookies.clear()
+    peg = app_client.post("/api/w/binary/executor/outbox/pegar?atuacao=binary_sdr_whatsapp", headers=A).json()["itens"]
+    assert len(peg) == 1 and peg[0]["status"] == "em_envio"
+    assert app_client.post("/api/w/binary/executor/outbox/pegar?atuacao=binary_sdr_whatsapp", headers=A).json()["itens"] == []
+    assert app_client.post(f"/api/w/binary/executor/outbox/{acao['id']}/resultado", headers=A,
+                           json={"enviado": True, "desfecho": "respondeu"}).json()["status"] == "enviado"
+    assert app_client.post("/api/w/binary/executor/leituras", headers=A, json={"atuacao": "binary_sdr_whatsapp", "metrica": "agendamentos", "valor": 2}).status_code == 200
+    assert app_client.post("/api/w/binary/executor/leituras", headers=A, json={"atuacao": "binary_sdr_whatsapp", "metrica": "x_y", "valor": 1, "fonte": "scanner"}).status_code == 422
+    # pacote de análise para a sessão Claude: sem telefone, com placar, plano e outbox
+    an = app_client.get("/api/w/binary/executor/analise", headers=A).json()
+    assert "+55" not in _json.dumps(an) and an["como_propor"]["rota"].endswith("/executor/planos")
+    sdr = next(a for a in an["atuacoes"] if a["id"] == "binary_sdr_whatsapp")
+    assert sdr["plano_ativo"]["versao"] == 2 and sdr["outbox"].get("enviado") == 1
+    assert next(x for x in sdr["placar"] if x["metrica"] == "agendamentos")["valor"] == 2
+    # heartbeat: segunda 09:30 em São Paulo roda as tarefas devidas uma vez só
+    seg = datetime(2027, 1, 4, 12, 34, tzinfo=timezone.utc)  # 09:34 → medir (09:30) e aprender (09:33)
+    with factory()() as db:
+        r1 = tick(db, seg, lambda: FakePlat())
+    with factory()() as db:
+        r2 = tick(db, seg, lambda: FakePlat())
+    with factory()() as db:
+        tick(db, datetime(2027, 1, 4, 13, 2, tzinfo=timezone.utc), lambda: FakePlat())  # 10:02 → rodada horária das 10:00
+    assert r1["tarefas"] >= 2 and r2["tarefas"] == 0
+    d = login(app_client, "diretor@binaryxz.com")
+    runs = d.get("/api/w/binary/executor/execucoes?atuacao=binary_sdr_whatsapp").json()["itens"]
+    assert {"medir", "aprender", "pendentes"} <= {r["tarefa"] for r in runs if r["slot"].startswith("2027-01-04")}
+    # vídeo só pela sessão Opus; ela conclui
+    v = d.post("/api/w/binary/executor/rodar", json={"atuacao": "binary_sdr_whatsapp", "tarefa": "video"}, headers=H).json()
+    assert v["status"] == "aguardando_opus"
+    app_client.cookies.clear()
+    assert app_client.post(f"/api/w/binary/executor/execucoes/{v['id']}/concluir", headers=A, json={"resultado": {"videos": 1}}).json()["ok"]
+    # kill switch da atuação para na hora; Core não vê nada da Binary
+    d = login(app_client, "diretor@binaryxz.com")
+    d.post("/api/w/binary/kill-switches", json={"scope": "integration", "value": "exec:binary_sdr_whatsapp", "reason": "teste"}, headers=H)
+    assert d.post("/api/w/binary/executor/rodar", json={"atuacao": "binary_sdr_whatsapp", "tarefa": "medir"}, headers=H).status_code == 409
+    k = login(app_client, "core2@corebr.io")
+    kv = k.get("/api/w/core/executor").json()
+    assert {a["id"] for a in kv["atuacoes"]} == {"core_outbound", "core_lista", "core_conteudo"} and kv["outbox"] == {}
+    assert k.get("/api/w/binary/executor/outbox").status_code == 404
+    log = {e["action"] for e in login(app_client, "diretor@binaryxz.com").get("/api/w/binary/audit").json()["items"]}
+    assert {"executor.plano_proposto", "executor.plano_aprovado", "executor.token_criado", "executor.outbox_aprovado", "executor.meta"} <= log
