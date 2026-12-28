@@ -10,6 +10,8 @@ A chave da Anthropic fica no cofre do servidor (anthropic_key).
 from __future__ import annotations
 
 import json
+import uuid
+from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import Any, Callable
 
@@ -42,7 +44,19 @@ Como trabalhar:
   ela gera propostas que o dono aprova.
 - Você só pode pôr integrações em off, dry_run ou shadow. Ligar envio real é decisão do dono na tela.
 - Pausar é sempre permitido se o dono pedir ou se você vir risco (opt-out alto, reclamação).
+- Cada frente do executor é uma IA (executor) com um modelo da Binary plat. Você pode listar executores e modelos,
+  e PROPOR trocar o modelo de um executor ou treinar um executor novo na Forja do Polímata (com o prompt e os
+  aprendizados dele). Propostas viram um cartão de aprovação: só acontecem quando o dono clica em Aprovar.
+- Anexos do dono chegam como documentos na mensagem. Um anexo que é pacote de conhecimento (JSON com "verticais")
+  pode ser aplicado com a proposta aplicar_pacote.
+- Quando comparar números (taxas, metas, países, versões), mostre um gráfico com a ferramenta grafico.
+- Escreva em markdown curto: títulos pequenos, listas, tabelas quando ajudar.
+- Mensagens que começam com ⟦sistema⟧ são avisos do sistema (ex.: o dono aprovou ou recusou uma proposta).
 - Ao terminar, diga em poucas linhas o que fez e o que ficou para o dono decidir."""
+
+ACOES_PROPOSTAS = ("trocar_modelo_executor", "treinar_executor", "aplicar_pacote", "criar_ia_polimata")
+LEITURAS_POLIMATA = ("status", "listar_ias", "ver_pipeline", "forja_status", "listar_modelos")
+NOTA = "⟦sistema⟧ "
 
 FERRAMENTAS: list[dict] = [
     {"name": "panorama", "description": "Estado geral do workspace: verticais com países e frentes, modos das integrações, "
@@ -73,6 +87,27 @@ FERRAMENTAS: list[dict] = [
     {"name": "reunioes_a_partir", "description": "Define a partir de que data reuniões podem ser marcadas (AAAA-MM-DD). "
      "Vazio remove a regra. O atendimento segue normal.",
      "input_schema": {"type": "object", "properties": {"data": {"type": "string"}}, "required": ["data"]}},
+    {"name": "grafico", "description": "Mostra um gráfico ao dono no chat (barras ou linha). Use números lidos nas ferramentas.",
+     "input_schema": {"type": "object", "properties": {
+         "titulo": {"type": "string"}, "tipo": {"type": "string", "enum": ["barra", "linha"]}, "unidade": {"type": "string", "description": "ex.: %, reuniões"},
+         "series": {"type": "array", "maxItems": 8, "items": {"type": "object", "properties": {
+             "nome": {"type": "string"}, "pontos": {"type": "array", "maxItems": 60, "items": {"type": "object", "properties": {
+                 "x": {"type": "string"}, "y": {"type": "number"}}, "required": ["x", "y"]}}}, "required": ["nome", "pontos"]}}},
+         "required": ["titulo", "tipo", "series"]}},
+    {"name": "executores", "description": "Lista as IAs executoras (frentes) do workspace: vertical, canal, modo, modelo em uso, "
+     "treinos na Forja, metas e últimas execuções.", "input_schema": {"type": "object", "properties": {}}},
+    {"name": "modelos_disponiveis", "description": "Modelos que um executor pode usar (Binary plat) e o catálogo da Forja do Polímata.",
+     "input_schema": {"type": "object", "properties": {}}},
+    {"name": "polimata", "description": "Leitura do Polímata: status, listar_ias, ver_pipeline (pipeline_id), forja_status (job_id opcional), listar_modelos.",
+     "input_schema": {"type": "object", "properties": {"ferramenta": {"type": "string", "enum": list(LEITURAS_POLIMATA)},
+                                                        "argumentos": {"type": "object"}}, "required": ["ferramenta"]}},
+    {"name": "propor", "description": "Propõe ao dono uma ação que precisa de aprovação (aparece como cartão com Aprovar/Recusar). "
+     "trocar_modelo_executor {atuacao, modelo}; treinar_executor {atuacao, modelo_base?, objetivo, n?}; "
+     "aplicar_pacote {anexo_id}; criar_ia_polimata {nome, ideia}.",
+     "input_schema": {"type": "object", "properties": {
+         "acao": {"type": "string", "enum": list(ACOES_PROPOSTAS)}, "argumentos": {"type": "object"},
+         "resumo": {"type": "string", "description": "uma frase do que vai acontecer e por quê"}},
+         "required": ["acao", "argumentos", "resumo"]}},
 ]
 
 
@@ -98,9 +133,41 @@ def _vert(db: Db, ws: Workspace, code: str) -> Vertical:
     return v
 
 
-def executar(db: Db, ws: Workspace, actor: str, nome: str, a: dict) -> Any:
+def executar(db: Db, ws: Workspace, actor: str, nome: str, a: dict, role: str | None = None,
+             turno: "Turno | None" = None) -> Any:
     from bx.executor import service as ex
     from bx.verticais import service as vs
+    turno = turno or Turno()
+    if nome == "grafico":
+        series = [{"nome": str(x.get("nome", ""))[:60], "pontos": [{"x": str(p["x"])[:40], "y": float(p["y"])}
+                                                                     for p in (x.get("pontos") or [])[:60]]}
+                  for x in (a.get("series") or [])[:8]]
+        if not any(x["pontos"] for x in series):
+            raise ValueError("gráfico sem pontos")
+        turno.artefatos.append({"id": uuid.uuid4().hex[:12], "tipo": "grafico", "titulo": str(a.get("titulo", ""))[:120],
+                                "grafico": "linha" if a.get("tipo") == "linha" else "barra", "unidade": str(a.get("unidade") or "")[:20],
+                                "series": series})
+        return {"mostrado": True}
+    if nome == "executores":
+        return executores(db, ws)
+    if nome == "modelos_disponiveis":
+        return modelos_disponiveis(db, ws, role, actor)
+    if nome == "polimata":
+        f = str(a.get("ferramenta"))
+        if f not in LEITURAS_POLIMATA:
+            raise PermissionError("pela conversa o Polímata é só leitura; ações viram proposta")
+        from bx.api import ai as api_ai
+        return _http(lambda: api_ai.executar(db, ws, role, actor, f, dict(a.get("argumentos") or {}), "IA Geral: leitura"))
+    if nome == "propor":
+        acao, args = str(a.get("acao")), dict(a.get("argumentos") or {})
+        if acao not in ACOES_PROPOSTAS:
+            raise ValueError("ação não pode ser proposta")
+        _validar_proposta(db, ws, acao, args, turno)
+        art = {"id": uuid.uuid4().hex[:12], "tipo": "aprovacao", "acao": acao, "argumentos": args,
+               "resumo": str(a.get("resumo", ""))[:600], "status": "pendente"}
+        turno.artefatos.append(art)
+        audit(db, actor, "ia_geral.proposta", workspace_id=ws.id, target=acao, detail={"args": sorted(args)})
+        return {"proposta": art["id"], "status": "aguardando o dono aprovar no chat"}
     if nome == "panorama":
         integ = {r.integration: r.mode for r in db.scalars(select(IntegrationSetting).where(IntegrationSetting.workspace_id == ws.id))}
         kills = [{"escopo": k.scope, "valor": k.value, "motivo": k.reason} for k in db.scalars(select(KillSwitchRow).where(
@@ -171,15 +238,217 @@ def executar(db: Db, ws: Workspace, actor: str, nome: str, a: dict) -> Any:
     raise ValueError(f"ferramenta desconhecida: {nome}")
 
 
+# ------------------------------------------------------------------ executores, modelos, propostas
+@dataclass
+class Turno:
+    """O que um turno produz além do texto: gráficos e propostas (cartões no chat) e os anexos da conversa."""
+    artefatos: list = field(default_factory=list)
+    anexos: list = field(default_factory=list)
+
+
+def _http(fn):
+    """Erro HTTP das rotas reaproveitadas vira erro comum (volta para a IA como is_error)."""
+    from fastapi import HTTPException
+    try:
+        return fn()
+    except HTTPException as e:
+        raise RuntimeError(str(e.detail)) from None
+
+
+def _modelos_cfg(db: Db, ws: Workspace) -> dict:
+    from bx.executor import service as ex
+    return dict(ex.config(db, ws).get("modelos") or {})
+
+
+def modelo_do_executor(db: Db, ws: Workspace, atuacao: str) -> str | None:
+    return (_modelos_cfg(db, ws).get(atuacao) or {}).get("modelo") or None
+
+
+def _atuacao(ws: Workspace, aid: str) -> dict:
+    from bx.executor.atuacoes import do_workspace
+    for a in do_workspace(ws.slug):
+        if a["id"] == aid:
+            return a
+    raise ValueError(f"executor '{aid}' não existe neste workspace")
+
+
+def executores(db: Db, ws: Workspace) -> dict:
+    from bx.executor import service as ex
+    from bx.executor.atuacoes import do_workspace
+    from bx.settings import get_settings
+    cfg = _modelos_cfg(db, ws)
+    verts = {a: v.code for v in db.scalars(select(Vertical).where(Vertical.workspace_id == ws.id)) for a in (v.atuacoes or [])}
+    out = []
+    for a in do_workspace(ws.slug):
+        runs = [{"tarefa": r.tarefa_id, "status": r.status, "quando": r.started_at}
+                for r in db.scalars(select(TaskRun).where(TaskRun.workspace_id == ws.id, TaskRun.atuacao == a["id"])
+                                    .order_by(TaskRun.id.desc()).limit(3))]
+        metas = [{"metrica": g.metrica, "alvo": g.alvo, "periodo": g.periodo} for g in db.scalars(select(Goal).where(
+            Goal.workspace_id == ws.id, Goal.atuacao == a["id"], Goal.ativo.is_(True)))]
+        c = cfg.get(a["id"]) or {}
+        out.append({"atuacao": a["id"], "nome": a["nome"], "vertical": verts.get(a["id"]), "modo": ex.modo(db, ws, a["id"]),
+                    "modelo": c.get("modelo") or get_settings().binary_plat_model, "modelo_trocado_em": c.get("desde"),
+                    "treinos": (c.get("treinos") or [])[-5:], "metas": metas, "ultimas_execucoes": runs})
+    return {"executores": out}
+
+
+def modelos_disponiveis(db: Db, ws: Workspace, role: str | None, actor: str) -> dict:
+    from bx.executor.binaryplat import BinaryPlat
+    out: dict = {}
+    plat = BinaryPlat.do_ambiente()
+    if plat is None:
+        out["binary_plat"] = "sem chave no cofre"
+    else:
+        try:
+            d = plat._req("GET", "/models")
+            out["binary_plat"] = [m.get("id") for m in d.get("data", d if isinstance(d, list) else [])][:80]
+        except Exception as e:
+            out["binary_plat"] = f"indisponível: {str(e)[:120]}"
+    try:
+        from bx.api import ai as api_ai
+        out["forja_polimata"] = _http(lambda: api_ai.executar(db, ws, role, actor, "listar_modelos", {}, "IA Geral: modelos")).get("result")
+    except Exception as e:
+        out["forja_polimata"] = f"indisponível: {str(e)[:120]}"
+    return out
+
+
+def _validar_proposta(db: Db, ws: Workspace, acao: str, args: dict, turno: Turno) -> None:
+    if acao in ("trocar_modelo_executor", "treinar_executor"):
+        _atuacao(ws, str(args.get("atuacao", "")))
+    if acao == "trocar_modelo_executor" and not (0 < len(str(args.get("modelo", "")).strip()) <= 120):
+        raise ValueError("informe o modelo")
+    if acao == "treinar_executor" and len(str(args.get("objetivo", ""))) < 5:
+        raise ValueError("descreva o objetivo do treino")
+    if acao == "aplicar_pacote":
+        if not any(x["id"] == args.get("anexo_id") and x.get("pacote") for x in turno.anexos):
+            raise ValueError("anexo não é um pacote de conhecimento desta conversa")
+    if acao == "criar_ia_polimata" and len(str(args.get("ideia", ""))) < 10:
+        raise ValueError("descreva a ideia da IA")
+
+
+def _sistema_do_executor(db: Db, ws: Workspace, a: dict) -> str:
+    from bx.executor import service as ex
+    from bx.executor.binaryplat import mascarar
+    from bx.verticais import service as vs
+    base = vs.prompt_do_sdr(db, ws, a["id"]) or f"Você é o executor '{a['nome']}' do time comercial."
+    regras = [l.texto for l in ex.aprendizados(db, ws, a["id"], 60)]
+    for v in db.scalars(select(Vertical).where(Vertical.workspace_id == ws.id)):
+        if a["id"] in (v.atuacoes or []):
+            regras += [l.texto for l in ex.aprendizados(db, ws, vs.K(v.code), 60)]
+    return mascarar(base + "\n\nO que funciona (aprendizados medidos):\n- " + "\n- ".join(regras))[:20000]
+
+
+def aprovar(db: Db, ws: Workspace, actor: str, role: str | None, art: dict, anexos: list) -> dict:
+    """Executa uma proposta que o dono aprovou. Guardas de sempre: modo/kill switch/papel/Core no Polímata."""
+    from bx.executor import service as ex
+    acao, args = art["acao"], dict(art.get("argumentos") or {})
+    _validar_proposta(db, ws, acao, args, Turno(anexos=anexos))
+    if acao == "trocar_modelo_executor":
+        cfg = _modelos_cfg(db, ws)
+        atual = dict(cfg.get(args["atuacao"]) or {})
+        anterior = atual.get("modelo")
+        atual.update(modelo=str(args["modelo"]).strip(), desde=datetime.now(timezone.utc).isoformat(), por=actor)
+        cfg[args["atuacao"]] = atual
+        ex.salvar_config(db, ws, modelos=cfg)
+        audit(db, actor, "executor.modelo", workspace_id=ws.id, target=args["atuacao"], detail={"antes": anterior, "agora": atual["modelo"]})
+        return {"executor": args["atuacao"], "antes": anterior, "agora": atual["modelo"]}
+    from bx.api import ai as api_ai
+    if acao == "treinar_executor":
+        a = _atuacao(ws, args["atuacao"])
+        pedido = {"nome": f"bx-{ws.slug}-{a['id']}"[:60], "tema": str(args["objetivo"])[:2000],
+                  "sistema": _sistema_do_executor(db, ws, a), "n": int(min(max(int(args.get("n") or 200), 20), 400))}
+        r = _http(lambda: api_ai.executar(db, ws, role, actor, "treinar_na_forja", pedido, f"IA Geral: treinar {a['id']}"))
+        cfg = _modelos_cfg(db, ws)
+        atual = dict(cfg.get(a["id"]) or {})
+        atual["treinos"] = (atual.get("treinos") or []) + [{"em": datetime.now(timezone.utc).isoformat(), "nome": pedido["nome"],
+                                                             "simulado": bool(r.get("simulated")), "resposta": str(r.get("result") or "")[:300]}]
+        cfg[a["id"]] = atual
+        ex.salvar_config(db, ws, modelos=cfg)
+        return {"executor": a["id"], "simulado": bool(r.get("simulated")), "forja": r.get("result") or r.get("guard")}
+    if acao == "aplicar_pacote":
+        from bx.verticais import handoffs
+        pac = next(x["pacote"] for x in anexos if x["id"] == args["anexo_id"])
+        return handoffs.aplicar(db, ws, pac, actor)
+    if acao == "criar_ia_polimata":
+        r = _http(lambda: api_ai.executar(db, ws, role, actor, "criar_ia", {"nome": str(args.get("nome", ""))[:80],
+                                                                           "ideia": str(args["ideia"])[:4000]}, "IA Geral: nova IA"))
+        return {"simulado": bool(r.get("simulated")), "polimata": r.get("result") or r.get("guard")}
+    raise ValueError("ação desconhecida")
+
+
+# ------------------------------------------------------------------ anexos
+TEXTO = {".txt", ".md", ".csv", ".tsv", ".json", ".jsonl", ".log", ".html", ".xml", ".yaml", ".yml", ".env.example"}
+IMAGEM = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
+MAX_TEXTO = 300_000
+
+
+def ler_anexo(nome: str, dados: bytes) -> tuple[dict, dict]:
+    """(bloco para a API, metadados). Texto vira documento; PDF e imagem vão como base64."""
+    import base64, io, os
+    ext = os.path.splitext(nome.lower())[1]
+    meta = {"id": uuid.uuid4().hex[:12], "nome": nome[:160], "bytes": len(dados), "pacote": None}
+    if ext == ".pdf":
+        if len(dados) > 20_000_000:
+            raise ValueError(f"{nome}: PDF acima de 20 MB")
+        meta["tipo"] = "pdf"
+        return {"type": "document", "title": nome[:160], "source": {"type": "base64", "media_type": "application/pdf",
+                                                                    "data": base64.b64encode(dados).decode()}}, meta
+    if ext in IMAGEM:
+        if len(dados) > 5_000_000:
+            raise ValueError(f"{nome}: imagem acima de 5 MB")
+        meta["tipo"] = "imagem"
+        return {"type": "image", "source": {"type": "base64", "media_type": IMAGEM[ext], "data": base64.b64encode(dados).decode()}}, meta
+    if ext in (".xlsx", ".xlsm"):
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(dados), read_only=True, data_only=True)
+        partes = []
+        for sh in wb.worksheets[:10]:
+            linhas = [";".join("" if c is None else str(c) for c in row) for row in sh.iter_rows(values_only=True, max_row=3000)]
+            partes.append(f"## planilha {sh.title}\n" + "\n".join(linhas))
+        texto, meta["tipo"] = "\n\n".join(partes), "planilha"
+    elif ext == ".zip":
+        import zipfile
+        z = zipfile.ZipFile(io.BytesIO(dados))
+        partes = []
+        for i in z.infolist()[:200]:
+            e = os.path.splitext(i.filename.lower())[1]
+            if e in TEXTO and i.file_size < 2_000_000:
+                partes.append(f"## {i.filename}\n" + z.read(i).decode("utf-8", "replace"))
+            else:
+                partes.append(f"## {i.filename} ({i.file_size} bytes, não lido)")
+        texto, meta["tipo"] = "\n\n".join(partes), "zip"
+    elif ext in TEXTO or not ext:
+        texto, meta["tipo"] = dados.decode("utf-8", "replace"), "texto"
+        if ext == ".json":
+            try:
+                j = json.loads(texto)
+                if isinstance(j, dict) and isinstance(j.get("verticais"), dict):
+                    meta["pacote"], meta["tipo"] = j, "pacote"
+            except ValueError:
+                pass
+    else:
+        raise ValueError(f"{nome}: tipo de arquivo não suportado")
+    if meta["tipo"] == "pacote":
+        texto = f"(pacote de conhecimento, anexo_id={meta['id']})\n" + texto
+    return {"type": "document", "title": nome[:160], "source": {"type": "text", "media_type": "text/plain",
+                                                                "data": texto[:MAX_TEXTO] or "(vazio)"}}, meta
+
+
 # ------------------------------------------------------------------ conversa
 def _bloco(b) -> dict:
     return b.model_dump(exclude_none=True) if hasattr(b, "model_dump") else dict(b)
 
 
-def conversar(db: Db, ws: Workspace, actor: str, historico: list[dict], texto: str) -> tuple[list[dict], str, list[dict]]:
-    """Um turno do dono. Devolve (histórico novo, resposta em texto, ações executadas)."""
+def conversar(db: Db, ws: Workspace, actor: str, historico: list[dict], texto: str, role: str | None = None,
+              turno: Turno | None = None, anexos: list[dict] | None = None, notas: list[str] | None = None
+              ) -> tuple[list[dict], str, list[dict]]:
+    """Um turno do dono. Devolve (histórico novo, resposta em texto, ações executadas). Gráficos e propostas vão em `turno`."""
     client = _client()
-    msgs = list(historico) + [{"role": "user", "content": texto}]
+    turno = turno or Turno()
+    conteudo: Any = texto
+    if anexos or notas:
+        conteudo = [{"type": "text", "text": NOTA + n} for n in (notas or [])] + list(anexos or []) + [{"type": "text", "text": texto}]
+    msgs = list(historico) + [{"role": "user", "content": conteudo}]
     feitas: list[dict] = []
     sistema = [{"type": "text", "text": SISTEMA + f"\n\nWorkspace aberto: {ws.slug}.", "cache_control": {"type": "ephemeral"}}]
     resposta = None
@@ -198,7 +467,7 @@ def conversar(db: Db, ws: Workspace, actor: str, historico: list[dict], texto: s
             if getattr(b, "type", None) != "tool_use":
                 continue
             try:
-                saida = executar(db, ws, actor, b.name, dict(b.input or {}))
+                saida = executar(db, ws, actor, b.name, dict(b.input or {}), role, turno)
                 db.flush()
                 feitas.append({"ferramenta": b.name, "entrada": b.input, "ok": True})
                 resultados.append({"type": "tool_result", "tool_use_id": b.id, "content": json.dumps(saida, ensure_ascii=False, default=str)[:60000]})

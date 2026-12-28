@@ -908,5 +908,7 @@ class IAGeralConversa(Base):
     titulo: Mapped[str] = mapped_column(String(160), nullable=False, default="")
     mensagens: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
     acoes: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+    artefatos: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)   # gráficos e aprovações, por turno
+    anexos: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)      # metadados (+ pacote JSON, se for um)
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)

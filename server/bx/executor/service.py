@@ -344,6 +344,10 @@ def placar(db: Db, ws: Workspace, atuacao: str) -> list[dict]:
 # ------------------------------------------------------------------ handlers
 class Ctx:
     def __init__(self, db: Db, ws: Workspace, a: dict, tarefa: dict, run: TaskRun, modo: str, plat, agora: datetime):
+        modelo = (config(db, ws).get("modelos", {}).get(a["id"]) or {}).get("modelo")   # IA trocada pelo dono (IA Geral)
+        if plat is not None and modelo and hasattr(plat, "__dataclass_fields__"):
+            import dataclasses
+            plat = dataclasses.replace(plat, model=modelo)
         self.db, self.ws, self.a, self.t, self.run, self.modo, self.plat, self.agora = db, ws, a, tarefa, run, modo, plat, agora
         self.p = tarefa.get("params") or {}
         self.qtd = tarefa.get("quantidade")

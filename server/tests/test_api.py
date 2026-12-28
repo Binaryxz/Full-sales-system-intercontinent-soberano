@@ -1141,3 +1141,81 @@ def test_cofre_importa_tokens_validos_de_handoff(app_client, tmp_path, monkeypat
         assert cofre.get("chatwoot_token") == "tokenbomdochatwoot456"
     finally:
         api_cofre._http_factory = None
+
+
+def test_ia_geral_agentica_grafico_aprovacao_anexo(app_client):
+    import json as _json, re
+    from types import SimpleNamespace as NS
+    from bx import ia_geral
+    from bx.executor.atuacoes import do_workspace
+    c = app_client
+    aid = do_workspace("binary")[0]["id"]
+
+    class Bloco(NS):
+        def model_dump(self, exclude_none=True):
+            return {k: v for k, v in vars(self).items() if v is not None}
+
+    vistos = []
+
+    class Msgs:
+        def create(self, **kw):
+            vistos.append(kw)
+            n = len(vistos)
+            if n == 1:
+                doc = next(b for b in kw["messages"][-1]["content"] if b.get("type") == "document")
+                anexo = re.search(r"anexo_id=(\w+)", doc["source"]["data"]).group(1)
+                return NS(stop_reason="tool_use", content=[
+                    Bloco(type="tool_use", id="g", name="grafico", input={"titulo": "Resposta por país", "tipo": "barra", "unidade": "%",
+                          "series": [{"nome": "resposta", "pontos": [{"x": "BR", "y": 5.7}, {"x": "GB", "y": 26}]}]}),
+                    Bloco(type="tool_use", id="e", name="executores", input={}),
+                    Bloco(type="tool_use", id="p1", name="propor", input={"acao": "trocar_modelo_executor",
+                          "argumentos": {"atuacao": aid, "modelo": "bx-sdr-v2"}, "resumo": "modelo novo"}),
+                    Bloco(type="tool_use", id="p2", name="propor", input={"acao": "aplicar_pacote",
+                          "argumentos": {"anexo_id": anexo}, "resumo": "aplica o pacote"}),
+                    Bloco(type="tool_use", id="p3", name="propor", input={"acao": "trocar_modelo_executor",
+                          "argumentos": {"atuacao": "nao_existe", "modelo": "x"}, "resumo": "inválida"}),
+                    Bloco(type="tool_use", id="pm", name="polimata", input={"ferramenta": "treinar_na_forja"})])
+            if n == 2:
+                return NS(stop_reason="end_turn", content=[Bloco(type="text", text="## Pronto\nDeixei 2 propostas.")])
+            return NS(stop_reason="end_turn", content=[Bloco(type="text", text="Anotado.")])
+    ia_geral._client_factory = lambda: NS(beta=NS(messages=Msgs()))
+    pacote = {"versao": "t", "verticais": {"fintech": {"aprendizados": [["horario", "Não disparar no almoço (teste)", {"forca": "forte"}]]}}}
+    try:
+        login(c, "diretor@binaryxz.com")
+        r = c.post("/api/w/binary/ia-geral/com-anexos", data={"mensagem": "analisa e aplica"},
+                   files=[("arquivos", ("pacote.json", _json.dumps(pacote).encode(), "application/json"))], headers=H)
+        assert r.status_code == 200, r.text
+        d = r.json()
+        ok = {a["ferramenta"] + str(i): a["ok"] for i, a in enumerate(d["acoes"])}
+        assert list(ok.values()) == [True, True, True, True, False, False]
+        tipos = [a["tipo"] for a in d["artefatos"]]
+        assert tipos == ["grafico", "aprovacao", "aprovacao"] and all(a["turno"] == 1 for a in d["artefatos"])
+        cid = d["id"]
+        conv = c.get(f"/api/w/binary/ia-geral/{cid}").json()
+        assert conv["mensagens"][0]["anexos"] == ["pacote.json"] and conv["anexos"][0]["pacote"] is True
+        assert "pacote" not in str(conv["anexos"][0].get("verticais", ""))
+        p_modelo, p_pacote = d["artefatos"][1]["id"], d["artefatos"][2]["id"]
+        r = c.post(f"/api/w/binary/ia-geral/{cid}/aprovacoes/{p_modelo}", json={"decisao": "aprovar"}, headers=H)
+        assert r.json()["artefato"]["status"] == "aprovada", r.text
+        assert c.post(f"/api/w/binary/ia-geral/{cid}/aprovacoes/{p_modelo}", json={"decisao": "aprovar"}, headers=H).status_code == 409
+        r = c.post(f"/api/w/binary/ia-geral/{cid}/aprovacoes/{p_pacote}", json={"decisao": "aprovar"}, headers=H)
+        assert r.json()["artefato"]["status"] == "aprovada" and r.json()["artefato"]["resultado"]["aprendizados"] == 1
+        from bx.db.session import factory
+        from bx.db.models import Workspace
+        from bx.executor import service as ex
+        from sqlalchemy import select
+        with factory()() as db:
+            ws = db.scalar(select(Workspace).where(Workspace.slug == "binary"))
+            assert ex.config(db, ws)["modelos"][aid]["modelo"] == "bx-sdr-v2"
+            assert ia_geral.modelo_do_executor(db, ws, aid) == "bx-sdr-v2"
+        r = c.post("/api/w/binary/ia-geral", json={"mensagem": "e agora?", "conversa_id": cid}, headers=H)
+        assert r.status_code == 200
+        primeiro = vistos[-1]["messages"][-2]["content"]
+        assert primeiro[0]["text"].startswith(ia_geral.NOTA) and "aprovou" in primeiro[0]["text"]
+        conv = c.get(f"/api/w/binary/ia-geral/{cid}").json()
+        assert [m["de"] for m in conv["mensagens"]] == ["user", "assistant", "user", "assistant"]
+        assert not any(m["texto"].startswith(ia_geral.NOTA) for m in conv["mensagens"])
+        login(c, "leitor@binaryxz.com")
+        assert c.post(f"/api/w/binary/ia-geral/{cid}/aprovacoes/x", json={"decisao": "aprovar"}, headers=H).status_code == 403
+    finally:
+        ia_geral._client_factory = None
