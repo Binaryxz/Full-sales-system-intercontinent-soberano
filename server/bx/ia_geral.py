@@ -322,8 +322,8 @@ def _vert(db: Db, ws: Workspace, code: str) -> Vertical:
 from bx import ia_plat, ia_video  # noqa: E402
 FERRAMENTAS.insert(-1, ia_plat.FERRAMENTA)
 FERRAMENTAS.insert(-1, ia_video.FERRAMENTA)
-FERRAMENTAS.insert(-1, {"name": "screening", "description": "Screening dos canais (Chatwoot, WhatsApp Cloud, anúncios Meta, WATI, "
-                     "e-mail Brevo, agenda Calendly, CRM Twenty): acao ver {canal?} devolve números, campanhas anteriores e "
+FERRAMENTAS.insert(-1, {"name": "screening", "description": "Screening dos canais (Chatwoot, WhatsApp Cloud, anúncios Meta, Instagram, "
+                     "agenda Calendly, CRM Twenty): acao ver {canal?} devolve números, campanhas anteriores e "
                      "achados; acao rodar {canal?} coleta de novo em segundo plano (só leitura, nada é enviado).",
                      "input_schema": {"type": "object", "properties": {"acao": {"type": "string", "enum": ["ver", "rodar"]},
                                                                        "canal": {"type": "string"}}, "required": ["acao"]}})

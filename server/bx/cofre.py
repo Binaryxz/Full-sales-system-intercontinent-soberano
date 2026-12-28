@@ -26,8 +26,7 @@ SEGREDOS = {"binary_plat_key", "polimata_token", "chatwoot_token", "meta_token",
 # Segredos de infraestrutura interna dos outros sistemas (senha de Postgres/ClickHouse/Grafana/Langfuse, NEXTAUTH,
 # ENCRYPTION_KEY, DATABASE_URL) ficam de fora de propósito: não servem ao bxsales e só aumentariam o risco.
 EXTRAS = [
-    (("WATI_API_TOKEN",), "wati_token", "WATI · token da API (WhatsApp)", True),
-    (("WATI_API_HOST", "WATI_API_URL"), "wati_url", "WATI · URL da API", False),
+    (("META_ADS_TOKEN", "META_USER_TOKEN", "STUDIO_IG_TOKEN"), "meta_ads_token", "Meta · token normal (anúncios e Instagram; o de WhatsApp fica no campo acima)", True),
     (("META_AD_ACCOUNT_ID",), "meta_ad_account", "Meta · conta de anúncios (act_…)", False),
     (("META_WABA_ID",), "meta_waba_id", "Meta · WhatsApp Business Account ID", False),
     (("META_PHONE_NUMBER_ID",), "meta_phone_id", "Meta · Phone Number ID", False),
@@ -37,19 +36,11 @@ EXTRAS = [
     (("CHATWOOT_ACCOUNT_ID",), "chatwoot_conta", "Chatwoot · conta principal", False),
     (("TWENTY_API_KEY", "TWENTY_API_TOKEN", "CRM_API_TOKEN"), "twenty_key", "Twenty CRM · chave da API", True),
     (("TWENTY_URL", "TWENTY_BASE_URL", "CRM_BASE_URL"), "twenty_url", "Twenty CRM · URL", False),
-    (("SMTP_HOST",), "smtp_host", "E-mail · servidor SMTP", False),
-    (("SMTP_USER",), "smtp_user", "E-mail · usuário SMTP", False),
-    (("SMTP_PASSWORD",), "smtp_senha", "E-mail · senha SMTP", True),
-    (("IMAP_HOST",), "imap_host", "E-mail · servidor IMAP", False),
-    (("IMAP_USER",), "imap_user", "E-mail · usuário IMAP", False),
-    (("IMAP_PASSWORD",), "imap_senha", "E-mail · senha IMAP", True),
     (("ZOHO_CLIENT_ID",), "zoho_client_id", "Zoho · client ID", False),
     (("ZOHO_CLIENT_SECRET",), "zoho_client_secret", "Zoho · client secret", True),
     (("ZOHO_REFRESH_TOKEN",), "zoho_refresh_token", "Zoho · refresh token", True),
     (("ZOHO_ACCOUNT_ID",), "zoho_conta", "Zoho · conta", False),
-    (("BREVO_API_KEY",), "brevo_key", "Brevo · chave da API (e-mail)", True),
     (("ELEVENLABS_API_KEY",), "elevenlabs_key", "ElevenLabs · chave da API (voz dos vídeos)", True),
-    (("UPLOAD_POST_API_KEY",), "upload_post_key", "Upload-Post · chave (publicação social)", True),
     (("APIFY_TOKEN",), "apify_token", "Apify · token (coleta)", True),
     (("APOLLO_API_KEY",), "apollo_key", "Apollo · chave (prospecção)", True),
     (("SERPAPI_KEY",), "serpapi_key", "SerpAPI · chave (busca)", True),
@@ -171,7 +162,7 @@ def candidatos(nome: str, dados: bytes) -> dict[str, list[str]]:
     return out
 
 
-TESTAVEIS = {"chatwoot_token", "meta_token", "anthropic_key", "wati_token", "elevenlabs_key", "brevo_key", "calendly_token"}
+TESTAVEIS = {"chatwoot_token", "meta_token", "meta_ads_token", "anthropic_key", "elevenlabs_key", "calendly_token"}
 
 
 def validar(nome: str, valor: str, http, achados: dict | None = None) -> bool | None:
@@ -183,20 +174,12 @@ def validar(nome: str, valor: str, http, achados: dict | None = None) -> bool | 
     try:
         if nome == "chatwoot_token":
             r = http.get(get_settings().chatwoot_url.rstrip("/") + "/api/v1/profile", headers={"api_access_token": valor})
-        elif nome == "meta_token":
+        elif nome in ("meta_token", "meta_ads_token"):
             r = http.get("https://graph.facebook.com/v21.0/me", headers={"Authorization": f"Bearer {valor}"})
         elif nome == "anthropic_key":
             r = http.get("https://api.anthropic.com/v1/models", headers={"x-api-key": valor, "anthropic-version": "2023-06-01"})
-        elif nome == "wati_token":
-            base = ((achados or {}).get("wati_url") or [get("wati_url") or ""])[0]
-            if not base:
-                return None
-            base = base if base.startswith("http") else "https://" + base
-            r = http.get(base.rstrip("/") + "/api/v1/getContacts", params={"pageSize": 1}, headers={"Authorization": f"Bearer {valor.removeprefix('Bearer ')}"})
         elif nome == "elevenlabs_key":
             r = http.get("https://api.elevenlabs.io/v1/user", headers={"xi-api-key": valor})
-        elif nome == "brevo_key":
-            r = http.get("https://api.brevo.com/v3/account", headers={"api-key": valor})
         else:
             r = http.get("https://api.calendly.com/users/me", headers={"Authorization": f"Bearer {valor}"})
         return r.status_code == 200

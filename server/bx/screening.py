@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session as Db
 from bx import cofre
 from bx.db.models import ScreeningCanal, Workspace
 
-CANAIS = ("chatwoot", "whatsapp_cloud", "meta_ads", "wati", "email_brevo", "agenda_calendly", "crm_twenty")
+CANAIS = ("chatwoot", "whatsapp_cloud", "meta_ads", "instagram", "agenda_calendly", "crm_twenty")
 VERTICAIS = {"fintech": ("fintech", "pix", "bank", "baas", "pagamento", "payment", "fin-"), "agro": ("agro",),
              "retail": ("retail", "varejo", "loja", "shop"), "ai": ("ai os", "ai-os", "aios", "agente", "agent"),
              "core": ("core",)}
@@ -187,52 +187,33 @@ def _meta_ads(http: httpx.Client, token: str, conta: str | None) -> tuple[str, d
     return "ok", {"campanhas": campanhas[:300]}
 
 
-# ------------------------------------------------------------------ WATI, Brevo, Calendly, Twenty
-def _wati(http: httpx.Client) -> tuple[str, dict]:
-    base, tok = cofre.get("wati_url"), cofre.get("wati_token")
-    if not (base and tok):
-        return "sem_chave", {}
-    base = (base if base.startswith("http") else "https://" + base).rstrip("/")
-    if len(base.split("/")) < 4:
-        return "erro", {"erro": "a URL do WATI precisa do número do tenant (ex.: https://live-mt-server.wati.io/123456)"}
-    H = {"Authorization": "Bearer " + tok.removeprefix("Bearer ")}
-    t = http.get(base + "/api/v1/getMessageTemplates", params={"pageSize": 200}, headers=H)
-    if t.status_code != 200:
-        return "erro", {"erro": f"WATI HTTP {t.status_code}"}
-    tj = t.json()
-    modelos = [{"nome": m.get("elementName") or m.get("name"), "status": m.get("status"), "categoria": m.get("category"),
-                "vertical": vertical_do_nome(m.get("elementName"))} for m in tj.get("messageTemplates") or []]
-    c = http.get(base + "/api/v1/getContacts", params={"pageSize": 1}, headers=H)
-    total = ((c.json().get("link") or {}).get("total") if c.status_code == 200 else None)
-    return "ok", {"modelos": modelos, "contatos": total}
+# ------------------------------------------------------------------ Instagram (orgânico, posts publicados pela Meta)
+def _instagram(http: httpx.Client, token: str) -> tuple[str, dict]:
+    G = "https://graph.facebook.com/v21.0"
+    H = {"Authorization": f"Bearer {token}"}
+    d = http.get(f"{G}/me/accounts", params={"fields": "name,instagram_business_account{id,username,followers_count,media_count}",
+                                              "limit": 50}, headers=H).json()
+    if "error" in d:
+        return "sem_permissao", {"erro": "o token não lê páginas/Instagram: use o token normal da Meta (não o de WhatsApp)",
+                                 "detalhe": d["error"].get("message", "")[:160]}
+    contas = []
+    for pg in d.get("data", []):
+        ig = pg.get("instagram_business_account")
+        if not ig:
+            continue
+        m = http.get(f"{G}/{ig['id']}/media", params={"fields": "caption,media_type,timestamp,like_count,comments_count,permalink",
+                                                       "limit": 50}, headers=H).json()
+        posts = [{"nome": (x.get("caption") or "").split("\n")[0][:90], "tipo": x.get("media_type"), "data": (x.get("timestamp") or "")[:10],
+                  "curtidas": x.get("like_count"), "comentarios": x.get("comments_count"), "link": x.get("permalink"),
+                  "vertical": vertical_do_nome(x.get("caption"))} for x in m.get("data", [])]
+        contas.append({"nome": ig.get("username"), "seguidores": ig.get("followers_count"), "posts_total": ig.get("media_count"),
+                       "posts": posts})
+    if not contas:
+        return "sem_permissao", {"erro": "nenhuma conta do Instagram ligada às páginas deste token"}
+    return "ok", {"contas": contas}
 
 
-def _brevo(http: httpx.Client) -> tuple[str, dict]:
-    k = cofre.get("brevo_key")
-    if not k:
-        return "sem_chave", {}
-    camp, off = [], 0
-    while off < 500:
-        r = http.get("https://api.brevo.com/v3/emailCampaigns", params={"limit": 100, "offset": off, "statistics": "globalStats"},
-                     headers={"api-key": k})
-        if r.status_code != 200:
-            return "erro", {"erro": f"Brevo HTTP {r.status_code}"}
-        lote = r.json().get("campaigns") or []
-        for c in lote:
-            g = ((c.get("statistics") or {}).get("globalStats")) or {}
-            env = int(g.get("sent") or 0)
-            camp.append({"nome": c.get("name"), "enviada_em": c.get("sentDate"), "status": c.get("status"),
-                         "vertical": vertical_do_nome(c.get("name")), "enviadas": env, "entregues": int(g.get("delivered") or 0),
-                         "taxa_abertura": _pct(int(g.get("uniqueViews") or g.get("viewed") or 0), env),
-                         "taxa_clique": _pct(int(g.get("uniqueClicks") or 0), env),
-                         "taxa_descadastro": _pct(int(g.get("unsubscriptions") or 0), env),
-                         "taxa_bounce": _pct(int(g.get("hardBounces") or 0) + int(g.get("softBounces") or 0), env)})
-        if len(lote) < 100:
-            break
-        off += 100
-    return "ok", {"campanhas": camp}
-
-
+# ------------------------------------------------------------------ Calendly, Twenty
 def _calendly(http: httpx.Client) -> tuple[str, dict]:
     k = cofre.get("calendly_token")
     if not k:
@@ -277,11 +258,11 @@ def _resumo(canal: str, d: dict) -> str:
     if canal == "whatsapp_cloud":
         return " · ".join(f"{x.get('nome') or x['waba']}: {x.get('enviadas_12m', 0)} enviadas em 12 meses, {len(x.get('modelos', []))} modelos"
                           for x in d.get("contas", [])) or "nenhuma conta"
-    if canal in ("meta_ads", "email_brevo"):
+    if canal == "meta_ads":
         c = d.get("campanhas") or []
         return f"{len(c)} campanhas" + (f", {sum(x.get('gasto', 0) for x in c):.0f} investidos" if canal == "meta_ads" else "")
-    if canal == "wati":
-        return f"{len(d.get('modelos') or [])} modelos, {d.get('contatos')} contatos"
+    if canal == "instagram":
+        return " · ".join(f"@{c['nome']}: {c.get('seguidores')} seguidores, {c.get('posts_total')} posts" for c in d.get("contas", []))
     if canal == "agenda_calendly":
         return f"{sum(x['marcadas'] for x in d.get('por_mes', []))} reuniões em 12 meses"
     if canal == "crm_twenty":
@@ -319,9 +300,9 @@ def rodar(db: Db, actor: str = "sistema:screening", dias: int = 90, so: str | No
         # 1) canais rápidos da conta comercial
         waba_cofre = cofre.get("meta_waba_id")
         faz(principal, "whatsapp_cloud", lambda: ("ok", _whatsapp(http, mt, [waba_cofre])) if (mt and waba_cofre) else ("sem_chave", {}))
-        faz(principal, "meta_ads", lambda: _meta_ads(http, mt, cofre.get("meta_ad_account")) if mt else ("sem_chave", {}))
-        faz(principal, "wati", lambda: _wati(http))
-        faz(principal, "email_brevo", lambda: _brevo(http))
+        mads = cofre.get("meta_ads_token") or mt
+        faz(principal, "meta_ads", lambda: _meta_ads(http, mads, cofre.get("meta_ad_account")) if mads else ("sem_chave", {}))
+        faz(principal, "instagram", lambda: _instagram(http, mads) if mads else ("sem_chave", {}))
         faz(principal, "agenda_calendly", lambda: _calendly(http))
         faz(principal, "crm_twenty", lambda: _twenty(http))
         # 2) Chatwoot (lento) e as WABAs que ele revela em cada workspace
@@ -362,6 +343,9 @@ def campanhas_da_vertical(db: Db, ws: Workspace, vertical: str) -> list[dict]:
             if c.get("vertical") == vertical:
                 out.append({"canal": r.canal, **c})
         for conta in (r.dados or {}).get("contas") or []:
+            for m in conta.get("posts") or []:
+                if m.get("vertical") == vertical:
+                    out.append({"canal": r.canal, **m})
             for m in conta.get("modelos") or []:
                 if m.get("vertical") == vertical:
                     out.append({"canal": r.canal, "tipo": "modelo", **m})

@@ -1131,7 +1131,8 @@ def test_cofre_importa_tokens_validos_de_handoff(app_client, tmp_path, monkeypat
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("a/HANDOFF.md", "CHATWOOT_API_TOKEN=tokenvelhoinvalido123\nMETA_ACCESS_TOKEN: xxx_seu_token_aqui\n")
         z.writestr("b/.env", "CHATWOOT_API_TOKEN='tokenbomdochatwoot456'\nPOSTGRES_PASSWORD=naoimporta123456\n"
-                   "APOLLO_API_KEY=apollo9chave8real7x\nSERPAPI_KEY=ver-no-cofre-seguro\nMETA_AD_ACCOUNT_ID=act_12345\n")
+                   "APOLLO_API_KEY=apollo9chave8real7x\nSERPAPI_KEY=ver-no-cofre-seguro\nMETA_AD_ACCOUNT_ID=act_12345\n"
+                   "WATI_API_TOKEN=nao9precisa8mais7wati\n")
     api_cofre._http_factory = lambda: NS(get=lambda url, headers, **kw: NS(status_code=200 if "tokenbom" in str(headers) else 401))
     try:
         login(c, "super2@binaryxz.com")
@@ -1425,7 +1426,7 @@ def test_plat_roteiro_opus_e_screening(app_client, monkeypatch, tmp_path):
     # screening: WhatsApp Cloud + Brevo com respostas falsas; o resto sem chave
     monkeypatch.setenv("BX_META_TOKEN", "tok-meta-teste-123456")
     monkeypatch.setenv("BX_META_WABA_ID", "999")
-    monkeypatch.setenv("BX_BREVO_KEY", "brevo-teste-123456789")
+    monkeypatch.setenv("BX_META_ADS_TOKEN", "tok-meta-normal-987654")
     monkeypatch.delenv("BX_CHATWOOT_TOKEN", raising=False)
 
     def get(url, params=None, headers=None):
@@ -1440,9 +1441,11 @@ def test_plat_roteiro_opus_e_screening(app_client, monkeypatch, tmp_path):
             d = {"data": [{"verified_name": "Binary XZ Europe", "quality_rating": "GREEN"}]}
         elif "adaccounts" in url:
             d = {"error": {"message": "Unsupported get request"}}
-        elif "brevo" in url:
-            d = {"campaigns": [{"name": "Agro OS - convite", "sentDate": "2026-10-01", "status": "sent",
-                                "statistics": {"globalStats": {"sent": 1000, "delivered": 980, "uniqueViews": 300, "uniqueClicks": 40}}}]}
+        elif url.endswith("/me/accounts"):
+            d = {"data": [{"name": "Binary XZ", "instagram_business_account": {"id": "77", "username": "binaryxz", "followers_count": 900, "media_count": 40}}]}
+        elif url.endswith("/77/media"):
+            d = {"data": [{"caption": "Agro OS: colheita sem planilha\n#agro", "media_type": "VIDEO", "timestamp": "2026-11-02T10:00:00+0000",
+                           "like_count": 120, "comments_count": 8}]}
         else:
             d = {}
         return NS(status_code=200, json=lambda: d)
@@ -1454,15 +1457,15 @@ def test_plat_roteiro_opus_e_screening(app_client, monkeypatch, tmp_path):
     assert c.post("/api/w/binary/screening/rodar", headers=H).status_code == 200
     canais = {x["canal"]: x for x in c.get("/api/w/binary/screening").json()["canais"]}
     assert canais["whatsapp_cloud"]["status"] == "ok" and canais["whatsapp_cloud"]["dados"]["contas"][0]["enviadas_12m"] == 400
-    assert canais["meta_ads"]["status"] == "sem_permissao" and canais["email_brevo"]["status"] == "ok"
-    assert canais["wati"]["status"] == "sem_chave"
+    assert canais["meta_ads"]["status"] == "sem_permissao" and canais["instagram"]["status"] == "ok"
+    assert canais["agenda_calendly"]["status"] == "sem_chave" and "wati" not in canais
     fin = c.get("/api/w/binary/screening/vertical/fintech").json()["campanhas"]
     agro = c.get("/api/w/binary/screening/vertical/agro").json()["campanhas"]
-    assert fin[0]["nome"] == "fintech_abertura_v3" and agro[0]["taxa_abertura"] == 0.3
-    assert "tok-meta" not in _j.dumps(canais) and "brevo-teste" not in _j.dumps(canais)
+    assert fin[0]["nome"] == "fintech_abertura_v3" and agro[0]["curtidas"] == 120
+    assert "tok-meta" not in _j.dumps(canais)
     with factory()() as db:
         core = db.query(Workspace).filter_by(slug="core").one()
-        assert not db.query(ScreeningCanal).filter_by(workspace_id=core.id, canal="email_brevo").count()
+        assert not db.query(ScreeningCanal).filter_by(workspace_id=core.id, canal="instagram").count()
 
 
 def test_motor_binary_streaming_esconde_blocos():

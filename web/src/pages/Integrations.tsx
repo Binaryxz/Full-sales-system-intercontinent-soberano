@@ -9,13 +9,13 @@ type R = { modes: string[]; items: { integration: string; mode: string; has_secr
 type CofreItem = { nome: string; rotulo: string; definido: boolean; origem: string | null; segredo: boolean; valor?: string; testado?: boolean | null };
 type Canal = { canal: string; status: string; resumo: string; coletado_em: string | null; dados: any };
 const CANAL: Record<string, string> = {
-  chatwoot: "Chatwoot (caixas e disparos)", whatsapp_cloud: "WhatsApp Cloud (Meta)", meta_ads: "Anúncios Meta",
-  wati: "WATI", email_brevo: "E-mail (Brevo)", agenda_calendly: "Agenda (Calendly)", crm_twenty: "CRM (Twenty)",
+  chatwoot: "Chatwoot (caixas, disparos e e-mail)", whatsapp_cloud: "WhatsApp Cloud (Meta)", meta_ads: "Anúncios Meta",
+  instagram: "Instagram (posts publicados)", agenda_calendly: "Agenda (Calendly)", crm_twenty: "CRM (Twenty)",
 };
 const pct = (x?: number | null) => (x == null ? "—" : `${(x * 100).toFixed(1)}%`);
 
 function Campanhas({ d }: { d: any }) {
-  const camp: any[] = d?.campanhas ?? [];
+  const camp: any[] = d?.campanhas ?? (d?.contas ?? []).flatMap((c: any) => c.posts ?? []);
   const meses: any[] = d?.por_mes ?? (d?.contas ?? []).flatMap((c: any) => (c.por_mes ?? []).map((m: any) => ({ ...m, conta: c.nome })));
   return (
     <>
@@ -23,7 +23,7 @@ function Campanhas({ d }: { d: any }) {
         <thead><tr><th>Campanha / abertura</th><th>Vertical</th><th>Volume</th><th>Resultado</th></tr></thead>
         <tbody>{camp.slice(0, 40).map((c, i) => (
           <tr key={i}><td className="small">{c.nome ?? c.abertura ?? c.caixa}</td><td>{c.vertical ?? "—"}</td>
-            <td className="mono">{c.enviadas ?? c.impressoes ?? "—"}{c.gasto != null ? ` · ${c.gasto.toFixed(0)} gastos` : ""}</td>
+            <td className="mono">{c.enviadas ?? c.impressoes ?? (c.curtidas != null ? `${c.curtidas} curtidas · ${c.comentarios} coment.` : "—")}{c.gasto != null ? ` · ${c.gasto.toFixed(0)} gastos` : ""}</td>
             <td className="small">{c.taxa_resposta != null ? `resposta ${pct(c.taxa_resposta)} · positiva ${pct(c.taxa_positiva)} · opt-out ${pct(c.taxa_optout)}`
               : c.taxa_abertura != null ? `abertura ${pct(c.taxa_abertura)} · clique ${pct(c.taxa_clique)}`
               : c.leads != null ? `${c.leads} leads · CTR ${c.ctr?.toFixed?.(2)}%${c.custo_por_lead ? ` · ${c.custo_por_lead}/lead` : ""}` : "—"}</td></tr>))}</tbody>

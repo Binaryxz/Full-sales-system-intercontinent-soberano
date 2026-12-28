@@ -427,7 +427,7 @@ function Evid({ e }: { e?: Record<string, any> }) {
 
 const pctV = (x?: number | null) => (x == null ? "—" : `${(x * 100).toFixed(1)}%`);
 const CANAL_V: Record<string, string> = { chatwoot: "WhatsApp/Chatwoot", whatsapp_cloud: "Modelo WhatsApp", meta_ads: "Anúncio Meta",
-  wati: "WATI", email_brevo: "E-mail" };
+  instagram: "Instagram" };
 
 function CampanhasV({ code }: { code: string }) {
   const { slug } = useWs();
