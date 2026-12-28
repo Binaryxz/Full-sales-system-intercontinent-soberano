@@ -17,8 +17,10 @@ NOMES = {
     "polimata_url": "Polímata · URL do MCP",
     "polimata_token": "Polímata · token",
     "chatwoot_token": "Chatwoot · token de acesso (leitura das conversas)",
+    "meta_token": "Meta · token da Graph API (WhatsApp)",
+    "anthropic_key": "Anthropic · chave da API (IA Geral com Opus 5.5)",
 }
-SEGREDOS = {"binary_plat_key", "polimata_token", "chatwoot_token"}
+SEGREDOS = {"binary_plat_key", "polimata_token", "chatwoot_token", "meta_token", "anthropic_key"}
 _lock = threading.Lock()
 
 

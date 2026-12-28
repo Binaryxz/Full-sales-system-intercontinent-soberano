@@ -141,7 +141,8 @@ def rodar(dias: int = 30, sc: Scope = Depends(scoped("scanner.write"))):
                 snap = _runner(s.chatwoot_url, None, dias)
             else:
                 from bx.scanner.chatwoot import meta_graph, scan
-                meta = meta_graph(s.meta_token.get_secret_value()) if s.meta_token else None
+                mt = s.meta_token.get_secret_value() if s.meta_token else __import__('bx.cofre').cofre.get('meta_token')
+                meta = meta_graph(mt) if mt else None
                 snap = scan(s.chatwoot_url, tok, days=dias, meta=meta, log=lambda m: None)
             with factory()() as db:
                 _gravar(db, snap, actor)

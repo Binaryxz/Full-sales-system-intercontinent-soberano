@@ -16,7 +16,83 @@ type IA = { id: string; versao: number; nome: string; motor: string; modelo: str
 type Acao = Record<string, any> & { tipo: string; valido?: boolean; erro?: string | null; aplicada?: boolean };
 type Orq = { id: string; alvo: string; prompt: string; resposta: string | null; acoes: Acao[]; status: string; origem: string; por: string; criado_em: string };
 type Instr = { id: string; vertical: string | null; origem: string; texto: string; status: string; por: string; orquestracao_id: string | null; criado_em: string };
+type Pais = { codigo: string; nome: string; idioma: string; fuso: string; moeda: string; atuacoes: string[]; caixas: { conta: number; caixa: number }[];
+  sufixo: string; status: string; frentes?: { id: string; nome: string; modo: string; metas_ok: number; metas_fora: number }[];
+  metricas?: Record<string, number>; dias?: number; taxa_resposta?: number | null; taxa_reuniao?: number | null; compartilha_leituras_com?: string[] };
+const BANDEIRA = (c: string) => c.length === 2 ? String.fromCodePoint(...[...c.toUpperCase()].map((x) => 0x1f1a5 + x.charCodeAt(0))) : "🌐";
+
+function Paises({ d, mudou }: { d: Detalhe; mudou: () => void }) {
+  const { slug, can } = useWs();
+  const [edit, setEdit] = useState(false);
+  const [novo, setNovo] = useState({ codigo: "", nome: "" });
+  const [err, setErr] = useState<ApiError | null>(null);
+  const salvar = async (lista: Pais[]) => {
+    setErr(null);
+    try {
+      await api(`/w/${slug}/verticais/${d.vertical.code}`, { method: "PATCH", body: { paises: lista.map(({ frentes, metricas, dias, taxa_resposta, taxa_reuniao, compartilha_leituras_com, ...p }) => p) } });
+      setNovo({ codigo: "", nome: "" }); mudou();
+    } catch (e) { setErr(e as ApiError); }
+  };
+  const lista = d.paises || [];
+  const nomeAt = Object.fromEntries(d.atuacoes_disponiveis.map((a) => [a.id, a.nome]));
+  return (
+    <section style={{ marginBottom: 20 }}>
+      <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
+        <h3 style={{ margin: 0 }}>Países ({lista.length})</h3>
+        {can("executor.write") && <button className="btn ghost sm" onClick={() => setEdit(!edit)}>{edit ? "Fechar edição" : "Editar países"}</button>}
+      </div>
+      {err && <ErrorBox e={err} />}
+      <div className="grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 12, marginTop: 10 }}>
+        {lista.map((p) => (
+          <div key={p.codigo} className="card tight">
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <strong style={{ fontSize: 18 }}>{BANDEIRA(p.codigo)} {p.nome}</strong>
+              <Badge v={p.status} kind={p.status === "ativo" ? "ok" : "muted"} />
+            </div>
+            <div className="small muted">{[p.idioma, p.moeda, p.fuso].filter(Boolean).join(" · ")}</div>
+            <div className="row" style={{ gap: 16, margin: "8px 0" }}>
+              <div><div className="eyebrow">Resposta</div><strong>{pct(p.taxa_resposta)}</strong></div>
+              <div><div className="eyebrow">Reunião</div><strong>{pct(p.taxa_reuniao)}</strong></div>
+              <div><div className="eyebrow">Disparos {p.dias}d</div><strong>{(p.metricas?.disparos ?? p.metricas?.conversas_iniciadas ?? 0).toLocaleString("pt-BR")}</strong></div>
+            </div>
+            {!!p.compartilha_leituras_com?.length && <div className="small muted">números somados com {p.compartilha_leituras_com.join(", ")} (mesma planilha)</div>}
+            <ul className="small" style={{ margin: "6px 0 0", paddingLeft: 16 }}>
+              {(p.frentes || []).map((f) => <li key={f.id}>{f.nome} · <span className="mono">{f.modo}</span>{f.metas_fora ? ` · ${f.metas_fora} meta(s) fora` : ""}</li>)}
+            </ul>
+            {!!p.caixas.length && <div className="small muted" style={{ marginTop: 4 }}>Caixas: {p.caixas.map((c) => `${c.conta}/${c.caixa}`).join(", ")}</div>}
+            {edit && (
+              <div style={{ marginTop: 8 }}>
+                <div className="small">Frentes:</div>
+                {d.atuacoes_disponiveis.map((a) => (
+                  <label key={a.id} className="small" style={{ display: "block" }}>
+                    <input type="checkbox" checked={p.atuacoes.includes(a.id)} onChange={(e) => salvar(lista.map((x) => x.codigo !== p.codigo ? x
+                      : { ...x, atuacoes: e.target.checked ? [...x.atuacoes, a.id] : x.atuacoes.filter((y) => y !== a.id) }))} /> {nomeAt[a.id]}
+                  </label>))}
+                <div className="row" style={{ gap: 6, marginTop: 6 }}>
+                  <select value={p.status} onChange={(e) => salvar(lista.map((x) => x.codigo === p.codigo ? { ...x, status: e.target.value } : x))}>
+                    {["ativo", "planejado", "pausado"].map((s) => <option key={s}>{s}</option>)}</select>
+                  <button className="btn ghost sm" onClick={() => window.confirm(`Tirar ${p.nome} da vertical?`) && salvar(lista.filter((x) => x.codigo !== p.codigo))}>Remover</button>
+                </div>
+              </div>
+            )}
+          </div>
+        ))}
+        {edit && (
+          <div className="card tight">
+            <strong>Adicionar país</strong>
+            <input placeholder="Código (ex.: PT)" maxLength={2} value={novo.codigo} onChange={(e) => setNovo({ ...novo, codigo: e.target.value.toUpperCase() })} />
+            <input placeholder="Nome (ex.: Portugal)" value={novo.nome} onChange={(e) => setNovo({ ...novo, nome: e.target.value })} />
+            <button className="btn sm" disabled={novo.codigo.length !== 2 || !novo.nome}
+              onClick={() => salvar([...lista, { codigo: novo.codigo, nome: novo.nome, idioma: "", fuso: "", moeda: "", atuacoes: [], caixas: [], sufixo: "", status: "planejado" }])}>Adicionar</button>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 type Detalhe = {
+  paises: Pais[];
   vertical: { code: string; nome: string; cor: string; ativo: boolean; produto: Record<string, any>; icp: Record<string, any>; atuacoes: string[];
     chatwoot: { caixas?: { conta: number; caixa: number }[]; etiquetas?: string[] }; radar_produto: string | null; marcas: string[]; atualizado_por: string };
   metricas: { serie: ({ dia: string } & Record<string, number>)[]; totais: Record<string, Totais>; historico: Resumo["historico"];
@@ -138,6 +214,7 @@ function Detalhe({ code }: { code: string }) {
       <Page title={v?.nome ?? "Vertical"} art={null} eyebrow={`Vertical · ${code}`}
         lead={v?.produto?.proposta ?? "Carregando…"}
         actions={<Link className="btn ghost sm" to={`/w/${slug}/verticais`}>Todas as verticais</Link>}>
+        {q.data && <Paises d={q.data} mudou={q.reload} />}
         <div className="vtabs" role="tablist">
           {ABAS.map(([k, l]) => <button key={k} role="tab" aria-selected={aba === k} onClick={() => setAba(k)}>{l}</button>)}
         </div>

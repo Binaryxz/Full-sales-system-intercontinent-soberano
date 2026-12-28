@@ -19,6 +19,7 @@ import Prospect from "./pages/Prospect";
 import Scanner from "./pages/Scanner";
 import Rotinas from "./pages/Rotinas";
 import Executor from "./pages/Executor";
+import IAGeral from "./pages/IAGeral";
 import Verticais from "./pages/Verticais";
 import Audit from "./pages/Audit";
 
@@ -47,28 +48,21 @@ export default function App() {
     <Session.Provider value={{ me, refresh: load }}>
       <Routes>
         <Route path="/w/:ws/*" element={<Shell />} />
-        <Route path="*" element={first ? <Navigate to={`/w/${first}/overview`} replace /> : <div className="state">{t("forbidden")}</div>} />
+        <Route path="*" element={first ? <Navigate to={`/w/${first}/verticais`} replace /> : <div className="state">{t("forbidden")}</div>} />
       </Routes>
     </Session.Provider>
   );
 }
 
 type Nav = { path: string; key: string; icon: IconName; perm?: string };
+// Enxuto: as verticais são a raiz (cada uma com países, chats, radar, conteúdo, rotina e IA dentro).
+// As telas antigas continuam acessíveis por link direto, mas saem do menu.
 const NAV: Nav[] = [
-  { path: "overview", key: "overview", icon: "grid" },
+  { path: "ia-geral", key: "ia_geral", icon: "sparkle", perm: "executor.write" },
   { path: "verticais", key: "verticais", icon: "layers", perm: "executor.read" },
-  { path: "fronts", key: "fronts", icon: "fronts" },
+  { path: "executor", key: "executor", icon: "play", perm: "executor.read" },
   { path: "accounts", key: "accounts", icon: "users" },
-  { path: "plays", key: "plays", icon: "play" },
-  { path: "catalog", key: "catalog", icon: "book" },
-  { path: "ai", key: "ai", icon: "sparkle", perm: "ai.read" },
   { path: "kill-switches", key: "kill", icon: "power" },
-  { path: "radar", key: "radar", icon: "radar" },
-  { path: "social", key: "social", icon: "social" },
-  { path: "prospect", key: "prospect", icon: "users", perm: "prospect.read" },
-  { path: "scanner", key: "scanner", icon: "radar", perm: "scanner.read" },
-  { path: "executor", key: "executor", icon: "sparkle", perm: "executor.read" },
-  { path: "rotinas", key: "rotinas", icon: "play" },
   { path: "integrations", key: "integrations", icon: "plug" },
 ];
 
@@ -122,7 +116,7 @@ function Shell() {
         <div className="right">
           {w.is_demo && <span className="pill demo">Demo</span>}
           <label className="pill ws" style={{ flexDirection: "row" }}>
-            <select aria-label={t("workspace")} value={slug} onChange={(e) => nav(`/w/${e.target.value}/overview`)}>
+            <select aria-label={t("workspace")} value={slug} onChange={(e) => nav(`/w/${e.target.value}/verticais`)}>
               {me.workspaces.map((x) => (
                 <option key={x.slug} value={x.slug}>{x.name}</option>
               ))}
@@ -151,13 +145,14 @@ function Shell() {
           <Route path="social" element={<Social />} />
           <Route path="prospect" element={<Prospect />} />
           <Route path="scanner" element={<Scanner />} />
+          <Route path="ia-geral" element={<IAGeral />} />
           <Route path="verticais" element={<Verticais />} />
           <Route path="verticais/:code" element={<Verticais />} />
           <Route path="executor" element={<Executor />} />
           <Route path="rotinas" element={<Rotinas />} />
           <Route path="integrations" element={<Integrations />} />
           <Route path="audit" element={<Audit />} />
-          <Route path="*" element={<Navigate to="overview" replace />} />
+          <Route path="*" element={<Navigate to="verticais" replace />} />
         </Routes>
         <footer className="foot">
           <span>{t("footer")}</span>

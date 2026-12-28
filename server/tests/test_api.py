@@ -1045,3 +1045,69 @@ def test_reunioes_so_a_partir_da_data(app_client):
         assert not r.cita_data_antes(db, ws, "Fechamos em 15/11/2026 com 40% de economia.", hoje)
         assert not r.cita_data_antes(db, ws, "Dia 30/12 às 10h?", date(2027, 1, 5))
     assert c.put("/api/w/binary/executor/config", json={"reunioes_a_partir": ""}, headers=H).status_code == 200
+
+
+def test_verticais_com_paises_numa_tela(app_client):
+    c = app_client
+    login(c, "diretor@binaryxz.com")
+    d = c.get("/api/w/binary/verticais/fintech").json()
+    cods = [p["codigo"] for p in d["paises"]]
+    assert cods[:4] == ["BR", "GB", "IE", "DE"]
+    br = d["paises"][0]
+    assert any(f["id"] == "binary_sdr_whatsapp" for f in br["frentes"]) and {"conta": 2, "caixa": 111} in br["caixas"]
+    assert d["paises"][1]["compartilha_leituras_com"] == ["IE", "DE"]
+    novos = d["vertical"]["paises"] + [{"codigo": "pt", "nome": "Portugal", "atuacoes": ["email_vendas"], "caixas": []}]
+    r = c.patch("/api/w/binary/verticais/fintech", json={"paises": novos}, headers=H)
+    assert r.status_code == 200 and r.json()["paises"][-1]["codigo"] == "PT"
+    assert c.patch("/api/w/binary/verticais/fintech", json={"paises": [{"codigo": "X", "nome": "y"}]}, headers=H).status_code == 422
+    assert c.patch("/api/w/binary/verticais/fintech", json={"paises": [{"codigo": "BR", "nome": "Brasil", "atuacoes": ["core_outbound"]}]},
+                   headers=H).status_code == 422
+    c.patch("/api/w/binary/verticais/fintech", json={"paises": d["vertical"]["paises"]}, headers=H)
+
+
+def test_ia_geral_usa_ferramentas_com_trava(app_client):
+    from types import SimpleNamespace as NS
+    from bx import ia_geral
+    c = app_client
+
+    class Bloco(NS):
+        def model_dump(self, exclude_none=True):
+            return {k: v for k, v in vars(self).items() if v is not None}
+
+    roteiro = [
+        NS(stop_reason="tool_use", content=[
+            Bloco(type="tool_use", id="t1", name="panorama", input={}),
+            Bloco(type="tool_use", id="t2", name="definir_modo", input={"integracao": "chatwoot", "modo": "on", "motivo": "x"}),
+            Bloco(type="tool_use", id="t3", name="criar_meta", input={"vertical": "fintech", "metrica": "reunioes", "alvo": 5,
+                                                                     "periodo": "semana", "direcao": "min"}),
+            Bloco(type="tool_use", id="t4", name="registrar_instrucao", input={"vertical": "fintech", "texto": "Testar abertura com prova"})]),
+        NS(stop_reason="end_turn", content=[Bloco(type="text", text="Fiz o panorama, criei a meta e registrei a instrução.")]),
+    ]
+    vistos = []
+
+    class Msgs:
+        def create(self, **kw):
+            vistos.append(kw)
+            return roteiro[len(vistos) - 1]
+    ia_geral._client_factory = lambda: NS(beta=NS(messages=Msgs()))
+    try:
+        login(c, "leitor@binaryxz.com")
+        assert c.post("/api/w/binary/ia-geral", json={"mensagem": "oi"}, headers=H).status_code == 403
+        login(c, "diretor@binaryxz.com")
+        r = c.post("/api/w/binary/ia-geral", json={"mensagem": "Como estamos? Cria meta de 5 reuniões/semana na fintech."}, headers=H)
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert "registrei" in d["resposta"]
+        ok = {a["ferramenta"]: a["ok"] for a in d["acoes"]}
+        assert ok == {"panorama": True, "definir_modo": False, "criar_meta": True, "registrar_instrucao": True}
+        assert vistos[0]["model"] == "claude-opus-5-5" and vistos[0]["thinking"] == {"type": "adaptive"}
+        resultados = vistos[1]["messages"][2]["content"]
+        assert any(x.get("is_error") and "off, dry_run ou shadow" in x["content"] for x in resultados)
+        integ = {i["integration"]: i["mode"] for i in c.get("/api/w/binary/integrations").json()["items"]}
+        assert integ["chatwoot"] != "on"
+        conv = c.get(f"/api/w/binary/ia-geral/{d['id']}").json()
+        assert [m["de"] for m in conv["mensagens"]] == ["user", "assistant"]
+        metas = c.get("/api/w/binary/verticais/fintech").json()["metas"]
+        assert any(m["metrica"] == "reunioes" and m["periodo"] == "semana" and m["alvo"] == 5 for m in metas)
+    finally:
+        ia_geral._client_factory = None

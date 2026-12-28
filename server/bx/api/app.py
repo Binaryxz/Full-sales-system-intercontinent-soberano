@@ -14,6 +14,7 @@ from bx.api.scanner import router as scanner_router
 from bx.api.executor import router as executor_router
 from bx.api.verticais import router as verticais_router
 from bx.api.cofre import router as cofre_router
+from bx.api.ia_geral import router as ia_geral_router
 from bx.api.deps import Scope, scoped
 from bx.api.routes import router
 from bx.auth.core import audit
@@ -53,6 +54,7 @@ def create_app() -> FastAPI:
     app.include_router(executor_router)
     app.include_router(verticais_router)
     app.include_router(cofre_router)
+    app.include_router(ia_geral_router)
     if s.executor_heartbeat:
         @app.on_event("startup")
         def _executor_heartbeat() -> None:

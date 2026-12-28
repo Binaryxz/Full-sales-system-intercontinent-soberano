@@ -15,7 +15,7 @@ from bx.db.models import (AIAgentVersion, Goal, ImportBatch, Instruction, Learni
 from bx.executor import service as ex
 from bx.executor.atuacoes import POR_ID
 from bx.verticais import importador as imp
-from bx.verticais.seed import INSTRUCOES, PAPEIS, VERTICAIS
+from bx.verticais.seed import INSTRUCOES, PAPEIS, VERTICAIS, PAISES
 
 MIN_USOS = 3          # texto usado menos que isso não vira versão (mensagem personalizada)
 MIN_AMOSTRA = 20      # versão com menos envios não vira aprendizado
@@ -45,6 +45,8 @@ def semear(db: Db, ws: Workspace, actor: str = "seed") -> dict:
                            radar_produto=v["radar_produto"], marcas=v["marcas"], updated_by=actor)
             db.add(row)
             n["verticais"] += 1
+        if not row.paises and v["code"] in PAISES:
+            row.paises = PAISES[v["code"]]
         db.flush()
         for papel, (nome, prompt) in PAPEIS.items():
             if not db.scalar(select(AIAgentVersion.id).where(AIAgentVersion.workspace_id == ws.id, AIAgentVersion.vertical == v["code"],
@@ -435,6 +437,35 @@ def metricas(db: Db, ws: Workspace, v: Vertical, dias: int = 90) -> dict:
                         "leituras": {x["metrica"]: x["valor"] for x in pl if x["valor"] is not None}})
     return {"serie": [{"dia": d, **x} for d, x in sorted(serie.items())], "totais": tot, "atuacoes": atu,
             "historico": {"conversas": hist[0], "de": hist[1].isoformat() if hist[1] else None, "ate": hist[2].isoformat() if hist[2] else None}}
+
+
+def paises(db: Db, ws: Workspace, v: Vertical, dias: int = 30) -> list[dict]:
+    """Um cartão por país: frentes (modo e metas), caixas e as leituras do período (as do sufixo do país, ou as gerais)."""
+    desde = (datetime.now(timezone.utc) - timedelta(days=dias)).strftime("%Y-%m-%d")
+    lidas: dict[str, float] = defaultdict(float)
+    for r in db.scalars(select(MetricReading).where(MetricReading.workspace_id == ws.id, MetricReading.atuacao == K(v.code),
+                                                    MetricReading.dia >= desde)):
+        lidas[r.metrica] += r.valor
+    out = []
+    for p in v.paises or []:
+        suf = p.get("sufixo") or ""
+        if suf:
+            m = {k[: -len(suf)]: val for k, val in lidas.items() if k.endswith(suf)}
+        else:
+            sufixos = {x.get("sufixo") for x in v.paises if x.get("sufixo")}
+            m = {k: val for k, val in lidas.items() if not any(k.endswith(s) for s in sufixos) and not k.startswith("taxa")}
+        base = m.get("disparos") or m.get("conversas_iniciadas") or 0
+        atu = []
+        for aid in p.get("atuacoes") or []:
+            a = POR_ID.get(aid)
+            if a:
+                pl = ex.placar(db, ws, aid)
+                atu.append({"id": aid, "nome": a["nome"], "modo": ex.modo(db, ws, aid),
+                            "metas_ok": sum(1 for x in pl if x["status"] == "ok"), "metas_fora": sum(1 for x in pl if x["status"] == "fora")})
+        out.append({**p, "frentes": atu, "metricas": dict(sorted(m.items())), "dias": dias,
+                    "taxa_resposta": taxa(m.get("respostas", 0), base), "taxa_reuniao": taxa(m.get("reunioes", 0), base),
+                    "compartilha_leituras_com": [x["codigo"] for x in v.paises if suf and x.get("sufixo") == suf and x["codigo"] != p["codigo"]]})
+    return out
 
 
 def contexto(db: Db, ws: Workspace, v: Vertical) -> dict:

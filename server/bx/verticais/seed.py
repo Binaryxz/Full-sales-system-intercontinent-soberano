@@ -134,3 +134,27 @@ INSTRUCOES = [
     ("binary", None, "Não usar 'vimos seu interesse', 'recebemos sua solicitação' ou afirmar que a pessoa pediu contato."),
     ("core", None, "Core não compartilha prompts, contatos, conversas ou aprendizados identificáveis com a Binary."),
 ]
+
+
+# países onde cada vertical atua (editável na tela). "sufixo" separa as leituras do país quando a planilha/diário
+# usa um nome próprio (ex.: disparos_europa); sem sufixo, o país usa as leituras gerais da vertical.
+def _pais(codigo, nome, idioma, fuso, moeda, atuacoes, caixas=(), sufixo="", status="ativo"):
+    return {"codigo": codigo, "nome": nome, "idioma": idioma, "fuso": fuso, "moeda": moeda, "atuacoes": list(atuacoes),
+            "caixas": list(caixas), "sufixo": sufixo, "status": status}
+
+
+_EU = ["europa_whatsapp", "email_vendas"]
+PAISES = {
+    "fintech": [
+        _pais("BR", "Brasil", "pt-BR", "America/Sao_Paulo", "BRL",
+              ["binary_sdr_whatsapp", "email_vendas", "voz_ligacoes", "social_selling", "prospeccao_br"], _SDR_BR + [{"conta": 2, "caixa": 111}]),
+        _pais("GB", "Reino Unido", "en-GB", "Europe/London", "GBP", _EU, [{"conta": 8, "caixa": 101}], "_europa"),
+        _pais("IE", "Irlanda", "en-IE", "Europe/Dublin", "EUR", _EU, [{"conta": 8, "caixa": 101}], "_europa"),
+        _pais("DE", "Alemanha", "de-DE", "Europe/Berlin", "EUR", _EU, [{"conta": 8, "caixa": 101}], "_europa"),
+    ],
+    "agro": [_pais("BR", "Brasil", "pt-BR", "America/Sao_Paulo", "BRL", ["social_conteudo"])],
+    "retail": [_pais("BR", "Brasil", "pt-BR", "America/Sao_Paulo", "BRL", ["social_conteudo"])],
+    "ai": [_pais("BR", "Brasil", "pt-BR", "America/Sao_Paulo", "BRL", ["social_conteudo"])],
+    "core": [_pais("BR", "Brasil", "pt-BR", "America/Sao_Paulo", "BRL", ["core_outbound", "core_lista", "core_conteudo"],
+                   [{"conta": 9, "caixa": 112}])],
+}

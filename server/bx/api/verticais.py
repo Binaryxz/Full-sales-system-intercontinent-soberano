@@ -59,7 +59,7 @@ def _polimata(sc: EScope):
 def _vert(v: Vertical) -> dict:
     return {"code": v.code, "nome": v.nome, "cor": v.cor, "ordem": v.ordem, "ativo": v.ativo, "produto": v.produto, "icp": v.icp,
             "atuacoes": v.atuacoes, "chatwoot": v.chatwoot, "radar_produto": v.radar_produto, "marcas": v.marcas,
-            "atualizado_por": v.updated_by, "atualizado_em": v.updated_at.isoformat() if v.updated_at else None}
+            "paises": v.paises or [], "atualizado_por": v.updated_by, "atualizado_em": v.updated_at.isoformat() if v.updated_at else None}
 
 
 def _orq(o: Orchestration) -> dict:
@@ -143,7 +143,7 @@ def detalhe(code: str, sc: EScope = Depends(escopo("executor.read", "executor.re
     instr = db.scalars(select(Instruction).where(Instruction.workspace_id == ws.id,
                                                  or_(Instruction.vertical == code, Instruction.vertical.is_(None)))
                        .order_by(Instruction.created_at.desc()).limit(50))
-    return {"vertical": _vert(v), "metricas": vs.metricas(db, ws, v, 90), "metas": ex.placar(db, ws, vs.K(code)),
+    return {"vertical": _vert(v), "paises": vs.paises(db, ws, v), "metricas": vs.metricas(db, ws, v, 90), "metas": ex.placar(db, ws, vs.K(code)),
             "rotina": {"versao": rot.versao, "texto": rot.texto, "autor": rot.autor, "motivo": rot.motivo,
                        "criado_em": rot.created_at.isoformat()} if rot else None,
             "rotina_historico": [{"versao": a, "autor": b, "motivo": c, "em": d.isoformat()} for a, b, c, d in hist_rot],
@@ -164,6 +164,7 @@ class VerticalPatch(BaseModel):
     chatwoot: dict | None = None
     radar_produto: str | None = None
     marcas: list[str] | None = None
+    paises: list[dict] | None = None
 
 
 @router.patch("/w/{ws_slug}/verticais/{code}")
@@ -184,6 +185,25 @@ def editar(code: str, body: VerticalPatch, sc: EScope = Depends(escopo("executor
         contas_ws = store.account_map(get_settings().chatwoot_accounts)
         if any(contas_ws.get(c["conta"], sc.ws.slug) != sc.ws.slug for c in cx):
             raise HTTPException(422, "caixa de conta do Chatwoot de outro workspace")
+    if "paises" in d:
+        validas = {a["id"] for a in do_workspace(sc.ws.slug)}
+        limpos = []
+        for p in d["paises"]:
+            cod = str(p.get("codigo") or "").upper()
+            if not (len(cod) == 2 and cod.isalpha()) or not str(p.get("nome") or "").strip():
+                raise HTTPException(422, "país precisa de código de 2 letras e nome")
+            if any(a not in validas for a in p.get("atuacoes") or []):
+                raise HTTPException(422, f"{cod}: atuação de outro workspace ou inexistente")
+            cx = p.get("caixas") or []
+            if not all(isinstance(c, dict) and isinstance(c.get("conta"), int) and isinstance(c.get("caixa"), int) for c in cx):
+                raise HTTPException(422, f"{cod}: caixas como lista de {{conta, caixa}} numéricos")
+            limpos.append({"codigo": cod, "nome": str(p["nome"])[:60], "idioma": str(p.get("idioma") or "")[:10],
+                           "fuso": str(p.get("fuso") or "")[:40], "moeda": str(p.get("moeda") or "")[:3].upper(),
+                           "atuacoes": list(p.get("atuacoes") or []), "caixas": cx, "sufixo": str(p.get("sufixo") or "")[:20],
+                           "status": p.get("status") if p.get("status") in ("ativo", "planejado", "pausado") else "ativo"})
+        if len({p["codigo"] for p in limpos}) != len(limpos):
+            raise HTTPException(422, "país repetido")
+        d["paises"] = limpos
     for k, val in d.items():
         setattr(v, k, val)
     v.updated_by = sc.actor

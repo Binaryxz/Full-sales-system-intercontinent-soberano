@@ -761,6 +761,7 @@ class Vertical(Base):
     chatwoot: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)   # {conta, caixas[], etiquetas[]}
     radar_produto: Mapped[str | None] = mapped_column(String(40))
     marcas: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+    paises: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)   # [{codigo, nome, idioma, fuso, moeda, atuacoes, caixas, sufixo, status}]
     updated_by: Mapped[str] = mapped_column(String(254), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
     created_at: Mapped[datetime] = _created()
@@ -896,3 +897,16 @@ class Instruction(Base):
     orquestracao_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     por: Mapped[str] = mapped_column(String(254), nullable=False)
     created_at: Mapped[datetime] = _created()
+
+
+class IAGeralConversa(Base):
+    """Conversa com a IA Geral (Opus): o histórico vai inteiro de volta à API a cada turno (blocos de raciocínio inclusos)."""
+    __tablename__ = "ia_geral_conversa"
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    usuario: Mapped[str] = mapped_column(String(254), nullable=False)
+    titulo: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    mensagens: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+    acoes: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
