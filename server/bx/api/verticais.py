@@ -87,8 +87,8 @@ def listar(sc: EScope = Depends(escopo("executor.read", "executor.read"))) -> di
                     "serie": [{"dia": x["dia"], "conversas": x.get("conversas_iniciadas", 0) + x.get("conversas_recebidas", 0),
                                "conversoes": x.get("conversoes", 0)} for x in m["serie"]]})
     return {"verticais": out, "atuacoes_disponiveis": [{"id": a["id"], "nome": a["nome"]} for a in do_workspace(sc.ws.slug)],
-            "binary_plat": bool(get_settings().binary_plat_key) or _plat_factory is not None,
-            "polimata": bool(get_settings().polimata_url) or ai_api._client_factory is not None}
+            "binary_plat": bool(get_settings().binary_plat_key or __import__("bx.cofre").cofre.get("binary_plat_key")) or _plat_factory is not None,
+            "polimata": bool(get_settings().polimata_url or __import__("bx.cofre").cofre.get("polimata_url")) or ai_api._client_factory is not None}
 
 
 class NovaVertical(BaseModel):

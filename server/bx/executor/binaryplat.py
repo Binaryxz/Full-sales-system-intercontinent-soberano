@@ -37,10 +37,13 @@ class BinaryPlat:
 
     @classmethod
     def do_ambiente(cls, http: httpx.Client | None = None) -> "BinaryPlat | None":
+        from bx import cofre
         s = get_settings()
-        if not s.binary_plat_key:
+        key = s.binary_plat_key.get_secret_value() if s.binary_plat_key else cofre.get("binary_plat_key")
+        if not key:
             return None
-        return cls(s.binary_plat_url.rstrip("/"), s.binary_plat_key.get_secret_value(), s.binary_plat_model,
+        url = cofre.get("binary_plat_url") or s.binary_plat_url
+        return cls(url.rstrip("/"), key, s.binary_plat_model,
                    http or httpx.Client(timeout=120, verify=os.environ.get("SSL_CERT_FILE") or True))
 
     def _req(self, method: str, path: str, **kw) -> dict:

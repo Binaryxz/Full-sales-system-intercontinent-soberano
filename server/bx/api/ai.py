@@ -19,11 +19,13 @@ _client_factory = None  # testes substituem
 def client() -> Polimata:
     if _client_factory:
         return _client_factory()
+    from bx import cofre
     s = get_settings()
-    if not s.polimata_url:
-        raise HTTPException(503, "Polímata não configurado (BX_POLIMATA_URL)")
-    tok = s.polimata_token.get_secret_value() if s.polimata_token else None
-    return Polimata(http_transport(s.polimata_url, tok))
+    url = s.polimata_url or cofre.get("polimata_url")
+    if not url:
+        raise HTTPException(503, "Polímata não configurado (cofre em Integrações)")
+    tok = s.polimata_token.get_secret_value() if s.polimata_token else cofre.get("polimata_token")
+    return Polimata(http_transport(url, tok))
 
 
 def _integration(sc: Scope) -> IntegrationSetting | None:

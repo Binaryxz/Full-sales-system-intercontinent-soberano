@@ -6,6 +6,52 @@ import { Async, Badge, ErrorBox, Page, useApi } from "../ui";
 
 type R = { modes: string[]; items: { integration: string; mode: string; has_secret: boolean }[] };
 
+type CofreItem = { nome: string; rotulo: string; definido: boolean; origem: string | null; segredo: boolean; valor?: string };
+
+function Cofre() {
+  const q = useApi<{ itens: CofreItem[] }>("/cofre");
+  const [val, setVal] = useState<Record<string, string>>({});
+  const [err, setErr] = useState<ApiError | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  if (q.error && (q.error as ApiError).status === 403) return null;   // só o superadmin vê
+  async function gravar(nome: string, valor: string | null) {
+    setErr(null); setOk(null);
+    try {
+      await api(`/cofre/${nome}`, { method: "PUT", body: { valor } });
+      setVal((v) => ({ ...v, [nome]: "" }));
+      setOk(valor ? "Guardado no cofre." : "Apagado do cofre.");
+      q.reload();
+    } catch (e) { setErr(e as ApiError); }
+  }
+  return (
+    <section className="card" style={{ marginBottom: 24 }}>
+      <h3>Cofre do servidor</h3>
+      <p className="muted">Chaves das integrações de IA. Ficam num arquivo protegido no disco do servidor, fora do Git, do banco e
+        do Flux. Depois de salvas, as chaves não voltam para a tela.</p>
+      {ok && <div className="notice ok" role="status">{ok}</div>}
+      {err && <ErrorBox e={err} />}
+      {q.data && (
+        <div className="tablewrap"><table>
+          <thead><tr><th>Item</th><th>Estado</th><th>Novo valor</th><th /></tr></thead>
+          <tbody>{q.data.itens.map((i) => (
+            <tr key={i.nome}>
+              <td>{i.rotulo}</td>
+              <td>{i.definido ? <Badge v={i.segredo ? "definido" : i.valor || ""} kind="on" /> : <Badge v="vazio" kind="off" />}
+                {i.origem === "ambiente" && <span className="muted"> (ambiente)</span>}</td>
+              <td><input type={i.segredo ? "password" : "url"} autoComplete="off" value={val[i.nome] || ""}
+                placeholder={i.segredo ? "cole a chave" : "https://..."} onChange={(e) => setVal((v) => ({ ...v, [i.nome]: e.target.value }))} /></td>
+              <td className="row">
+                <button className="btn" disabled={!val[i.nome]} onClick={() => gravar(i.nome, val[i.nome])}>Salvar</button>
+                {i.origem === "cofre" && <button className="btn ghost" onClick={() => gravar(i.nome, null)}>Apagar</button>}
+              </td>
+            </tr>))}
+          </tbody>
+        </table></div>
+      )}
+    </section>
+  );
+}
+
 export default function Integrations() {
   const { slug, can, w } = useWs();
   const { t } = useI18n();
@@ -26,6 +72,7 @@ export default function Integrations() {
   const write = can("fronts.write") && !w?.is_demo;
   return (
     <Page k="integrations" title={t("integrations")} art="wave">
+      <Cofre />
       <Async q={q} isEmpty={(d) => !d.items.length}>
         {(d) => (
           <div className="tablewrap">

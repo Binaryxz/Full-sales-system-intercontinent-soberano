@@ -15,3 +15,6 @@ e2e-shots/
 !web/dist/
 server/build/
 *.egg-info/
+/.cofre.json
+server/.cofre.json
+cofre.json

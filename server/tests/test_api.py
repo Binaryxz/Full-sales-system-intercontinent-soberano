@@ -995,3 +995,29 @@ def test_reset_admin_uma_vez_por_codigo(app_client):
     assert c.get("/api/me").status_code == 401   # sessão antiga encerrada
     assert c.post("/api/auth/login", json={"email": "reset@binaryxz.com", "password": PW}, headers=H).status_code == 401
     assert c.post("/api/auth/login", json={"email": "reset@binaryxz.com", "password": nova}, headers=H).status_code == 200
+
+
+def test_cofre_so_superadmin_e_nunca_devolve_segredo(app_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("BX_COFRE", str(tmp_path / "cofre.json"))
+    monkeypatch.delenv("BX_BINARY_PLAT_KEY", raising=False)
+    from bx import cofre
+    from bx.db.session import factory
+    from bx.seed import create_user
+    c = app_client
+    with factory()() as db:
+        create_user(db, "super@binaryxz.com", "Super", PW, {"binary": "admin"}, superadmin=True)
+        db.commit()
+    login(c, "diretor@binaryxz.com")
+    assert c.get("/api/cofre").status_code == 403
+    login(c, "super@binaryxz.com")
+    r = c.put("/api/cofre/binary_plat_key", json={"valor": "chave-de-teste-123"}, headers=H)
+    assert r.status_code == 200 and "chave-de-teste-123" not in r.text
+    assert c.put("/api/cofre/polimata_url", json={"valor": "http://x"}, headers=H).status_code == 422
+    c.put("/api/cofre/polimata_url", json={"valor": "https://exemplo.test/rpc"}, headers=H)
+    itens = {i["nome"]: i for i in c.get("/api/cofre").json()["itens"]}
+    assert itens["binary_plat_key"]["definido"] and "valor" not in itens["binary_plat_key"]
+    assert itens["polimata_url"]["valor"] == "https://exemplo.test/rpc"
+    assert cofre.get("binary_plat_key") == "chave-de-teste-123"
+    assert oct((tmp_path / "cofre.json").stat().st_mode)[-3:] == "600"
+    c.put("/api/cofre/binary_plat_key", json={"valor": ""}, headers=H)
+    assert cofre.get("binary_plat_key") is None

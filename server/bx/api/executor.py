@@ -97,7 +97,7 @@ def visao(sc: EScope = Depends(escopo("executor.read", "executor.read"))):
     agora = datetime.now(timezone.utc)
     tick = get_settings().executor_tick_s
     s = get_settings()
-    configurado = {"BX_BINARY_PLAT_KEY": bool(s.binary_plat_key), "BX_CHATWOOT_TOKEN": bool(s.chatwoot_token),
+    configurado = {"BX_BINARY_PLAT_KEY": bool(s.binary_plat_key or __import__("bx.cofre").cofre.get("binary_plat_key")), "BX_CHATWOOT_TOKEN": bool(s.chatwoot_token),
                    "BX_BRAVE_KEY": bool(s.brave_key)}
     atuacoes = []
     for a in do_workspace(ws.slug):
@@ -120,7 +120,7 @@ def visao(sc: EScope = Depends(escopo("executor.read", "executor.read"))):
             "instancias": [{"instancia": b.instancia, "ultimo": b.ultimo.isoformat(), "ticks": b.ticks,
                             "vivo": (agora - b.ultimo).total_seconds() < 3 * tick} for b in beats],
             "tipos": TIPOS, "atuacoes": atuacoes, "outbox": outbox, "binary_plat": {"url": s.binary_plat_url, "modelo": s.binary_plat_model,
-                                                                                      "chave_configurada": bool(s.binary_plat_key)}}
+                                                                                      "chave_configurada": bool(s.binary_plat_key or __import__("bx.cofre").cofre.get("binary_plat_key"))}}
 
 
 class ConfigIn(BaseModel):
