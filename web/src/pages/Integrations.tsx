@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, ApiError, upload } from "../api";
-import { useWs } from "../App";
+import { useSession, useWs } from "../App";
 import { useI18n } from "../i18n";
 import { Async, Badge, ErrorBox, Page, useApi } from "../ui";
 
@@ -88,7 +88,7 @@ export default function Integrations() {
   const write = can("fronts.write") && !w?.is_demo;
   return (
     <Page k="integrations" title={t("integrations")} art="wave">
-      <Cofre />
+      {useSession().me.superadmin && <Cofre />}
       <Async q={q} isEmpty={(d) => !d.items.length}>
         {(d) => (
           <div className="tablewrap">

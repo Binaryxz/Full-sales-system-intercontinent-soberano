@@ -41,6 +41,7 @@ function safeJson(t: string): any {
 export type Me = {
   email: string;
   name: string;
+  superadmin?: boolean;
   workspaces: { slug: string; name: string; is_demo: boolean; role: string; permissions: string[] }[];
 };
 

@@ -67,7 +67,7 @@ def _me(user: User, db: Db) -> dict:
         if role:
             out.append({"slug": ws.slug, "name": ws.name, "is_demo": ws.is_demo, "role": role,
                         "permissions": sorted(p for p in PERMISSIONS if can(role, p))})
-    return {"email": user.email, "name": user.name, "workspaces": out}
+    return {"email": user.email, "name": user.name, "superadmin": bool(user.is_superadmin), "workspaces": out}
 
 
 class PasswordIn(BaseModel):

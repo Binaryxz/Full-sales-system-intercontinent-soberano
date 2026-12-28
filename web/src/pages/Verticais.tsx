@@ -413,6 +413,17 @@ const ETAPA: Record<string, string> = { abertura: "Abertura", followup: "Follow-
 const SEG: Record<string, string> = { adv: "advocacia", cont: "contabilidade" };
 const etapaNome = (e: string) => ETAPA[e] ?? (e.startsWith("abertura_") ? `Abertura · ${SEG[e.slice(9)] ?? e.slice(9)} (placar A/B)` : e);
 
+// Evidência de estudo: força do achado + até 4 números (n, p, taxas). Esconde a fonte longa (vai no título).
+function Evid({ e }: { e?: Record<string, any> }) {
+  if (!e || !Object.keys(e).length) return <>—</>;
+  const nums = Object.entries(e).filter(([k]) => k !== "fonte" && k !== "forca").slice(0, 4);
+  const forte = String(e.forca ?? "");
+  return (<span title={e.fonte ?? ""}>
+    {forte && <Badge v={forte.split(" (")[0]} kind={forte.startsWith("forte") ? "ok" : forte.startsWith("fraca") || forte.startsWith("baixa") ? "warn" : "tracked"} />}
+    {nums.map(([k, v]) => <div key={k}><span className="muted">{k.replace(/_/g, " ")}:</span> {String(v)}</div>)}
+  </span>);
+}
+
 function Aprendizados({ code }: { code: string }) {
   const { slug, can } = useWs();
   const [desde, setDesde] = useState("");
@@ -490,7 +501,7 @@ function Aprendizados({ code }: { code: string }) {
                 <td className="small">{l.evidencia?.enviadas ? <>
                   {l.evidencia.versao ? <strong>v{l.evidencia.versao} · </strong> : null}n={n0(l.evidencia.enviadas)} · resposta {pct(l.evidencia.taxa_resposta)}
                   {l.evidencia.media_etapa != null && <> (média {pct(l.evidencia.media_etapa)})</>} · conversão {pct(l.evidencia.taxa_conversao)} · SAIR {pct(l.evidencia.taxa_optout ?? l.evidencia.taxa_reclamacao)}</>
-                  : l.evidencia?.melhor ? `${l.evidencia.melhor[0]}h: ${pct(l.evidencia.melhor[2] / l.evidencia.melhor[1])} vs ${l.evidencia.pior[0]}h: ${pct(l.evidencia.pior[2] / l.evidencia.pior[1])}` : l.evidencia?.rotina ?? "—"}</td>
+                  : l.evidencia?.melhor ? `${l.evidencia.melhor[0]}h: ${pct(l.evidencia.melhor[2] / l.evidencia.melhor[1])} vs ${l.evidencia.pior[0]}h: ${pct(l.evidencia.pior[2] / l.evidencia.pior[1])}` : l.evidencia?.rotina ?? <Evid e={l.evidencia} />}</td>
                 <td className="small muted">{l.fonte}</td>
                 {can("executor.write") && <td><button className="btn sm ghost" onClick={() => arquivar(l.id, st === "ativo" ? "arquivado" : "ativo")}>{st === "ativo" ? "Arquivar" : "Reativar"}</button></td>}
               </tr>))}</tbody>

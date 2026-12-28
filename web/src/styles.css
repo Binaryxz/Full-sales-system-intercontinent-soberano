@@ -266,3 +266,10 @@ pre { white-space: pre-wrap; word-break: break-word; background: var(--bg-2); bo
 .delta-up { color: var(--ok); } .delta-down { color: var(--bad); }
 textarea.code { font-family: var(--mono); font-size: 13px; line-height: 1.6; min-height: 320px; }
 @media (max-width: 860px) { .split { grid-template-columns: 1fr; } .vcard h3 { font-size: 24px; } }
+
+/* rótulo pequeno (eyebrow) acima do número: nunca na mesma linha */
+.eyebrow + strong, .eyebrow + .num { display: block; }
+.row > div > .eyebrow, .card.tight .eyebrow { margin-bottom: 6px; }
+.card.tight { min-width: 0; overflow-wrap: anywhere; }
+.badge { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.eyebrow { max-width: 100%; overflow-wrap: anywhere; }
