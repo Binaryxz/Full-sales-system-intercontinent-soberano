@@ -131,7 +131,9 @@ import zipfile as _zip
 import io as _io
 
 MAPA = {"CHATWOOT_API_TOKEN": "chatwoot_token", "CHATWOOT_TOKEN": "chatwoot_token", "META_ACCESS_TOKEN": "meta_token",
-        "GRAPH_API_TOKEN": "meta_token", "WHATSAPP_TOKEN": "meta_token", "ANTHROPIC_API_KEY": "anthropic_key"}
+        "GRAPH_API_TOKEN": "meta_token", "WHATSAPP_TOKEN": "meta_token", "ANTHROPIC_API_KEY": "anthropic_key",
+        "BINARY_PLAT_API_KEY": "binary_plat_key", "BINARY_API_KEY": "binary_plat_key", "BINARY_PLAT_URL": "binary_plat_url",
+        "POLIMATA_TOKEN": "polimata_token", "POLIMATA_URL": "polimata_url"}
 for _envs, _nome, _rot, _seg in EXTRAS:
     for _e in _envs:
         MAPA[_e] = _nome
