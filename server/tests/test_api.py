@@ -973,3 +973,25 @@ def test_pacote_de_conhecimento_aplica_e_e_idempotente(app_client):
     assert len(c.get("/api/w/core/verticais/core/versoes").json()["etapas"]["abertura_adv"]) == 2
     assert c.post("/api/w/core/verticais/pacote", json={"verticais": {"core": {"metas": [["x", 1, "ano", "min", "", ""]]}}},
                   headers=H).status_code == 422
+
+
+def test_reset_admin_uma_vez_por_codigo(app_client):
+    from bx.auth.core import reset_admin
+    from bx.db.session import factory
+    from bx.seed import create_user
+    c = app_client
+    with factory()() as db:
+        create_user(db, "reset@binaryxz.com", "Reset", PW, {"binary": "admin"})
+        db.commit()
+    login(c, "reset@binaryxz.com")
+    assert c.get("/api/me").status_code == 200
+    with factory()() as db:
+        assert reset_admin(db, "reset@binaryxz.com", "curto") is None
+        nova = reset_admin(db, "reset@binaryxz.com", "codigo-2026-12-28")
+        assert nova and nova != PW
+        assert reset_admin(db, "reset@binaryxz.com", "codigo-2026-12-28") is None   # mesmo código não reseta de novo
+        assert reset_admin(db, "ninguem@binaryxz.com", "outro-codigo-1") is None
+        db.commit()
+    assert c.get("/api/me").status_code == 401   # sessão antiga encerrada
+    assert c.post("/api/auth/login", json={"email": "reset@binaryxz.com", "password": PW}, headers=H).status_code == 401
+    assert c.post("/api/auth/login", json={"email": "reset@binaryxz.com", "password": nova}, headers=H).status_code == 200

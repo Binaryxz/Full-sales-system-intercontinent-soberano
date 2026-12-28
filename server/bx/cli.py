@@ -9,7 +9,8 @@
   bx import-catalog RAIZ_DOS_REPOS   regenera bx/catalog/seed/legacy_catalog.json a partir dos repos
   bx ingest-chatwoot ARQUIVO.json --workspace SLUG [--base-url URL --account-id N]
                                      ingere um export de conversas do Chatwoot (lista de conversas com messages)
-  bx bootstrap [--admin-email E --demo] migra + seed + admin inicial (senha de uso único no log)
+  bx bootstrap [--admin-email E --demo] migra + seed + admin inicial (senha de uso único no log);
+                                     com BX_RESET_ADMIN=<código novo>, redefine a senha do admin uma vez (nova senha só no log)
   bx serve [--host H --port P]       sobe a API (e o painel, se web/dist existir)
 """
 from __future__ import annotations
@@ -110,6 +111,16 @@ def cmd_bootstrap(a):
             create_user(db, a.admin_email, "Administrador", pw, roles, superadmin=True)
             print(f"[bootstrap] admin inicial {a.admin_email.lower()} — senha de uso único: {pw}", flush=True)
             print("[bootstrap] troque a senha no primeiro acesso; esta linha não se repete.", flush=True)
+        codigo = os.environ.get("BX_RESET_ADMIN", "")
+        if codigo and a.admin_email:
+            from bx.auth.core import reset_admin
+            pw = reset_admin(db, a.admin_email, codigo)
+            if pw:
+                print(f"[bootstrap] senha do admin {a.admin_email.lower()} redefinida — nova senha de uso único: {pw}", flush=True)
+                print("[bootstrap] todas as sessões foram encerradas; troque a senha no primeiro acesso e remova BX_RESET_ADMIN.",
+                      flush=True)
+            else:
+                print("[bootstrap] BX_RESET_ADMIN ignorado (código já usado, curto ou admin inexistente); remova a variável.", flush=True)
         db.commit()
     print("[bootstrap] ok", flush=True)
 

@@ -133,6 +133,35 @@ def change_password(db: Db, user: User, current: str, new: str, keep_token: str 
     return True
 
 
+def reset_admin(db: Db, email: str, codigo: str) -> str | None:
+    """Reset de emergência da senha (BX_RESET_ADMIN=<código> no ambiente do app).
+
+    Gera senha aleatória de uso único, revoga todas as sessões do usuário e devolve a senha para o bootstrap escrever
+    UMA vez no log do container. Cada código vale uma vez só (guardado como hash na auditoria), para o reinício do app
+    com a variável ainda ligada não trocar a senha de novo. Devolve None se o código já foi usado ou o usuário não existe.
+    """
+    import hashlib
+    import secrets
+
+    codigo = (codigo or "").strip()
+    if len(codigo) < 6:
+        return None
+    alvo = "reset:" + hashlib.sha256(codigo.encode()).hexdigest()[:32]
+    if db.scalar(select(AuditEvent.id).where(AuditEvent.action == "auth.admin_reset", AuditEvent.target == alvo).limit(1)):
+        return None
+    user = db.scalar(select(User).where(User.email == email.lower().strip()))
+    if user is None:
+        return None
+    pw = secrets.token_urlsafe(18)
+    user.password_hash = hash_password(pw)
+    user.is_active = True
+    now = datetime.now(timezone.utc)
+    for s in db.scalars(select(Session).where(Session.user_id == user.id, Session.revoked_at.is_(None))):
+        s.revoked_at = now
+    audit(db, "system", "auth.admin_reset", target=alvo, detail={"email": user.email})
+    return pw
+
+
 def role_in(user: User, ws: Workspace, db: Db) -> str | None:
     if user.is_superadmin:
         return "admin"
