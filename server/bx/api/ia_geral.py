@@ -9,6 +9,9 @@ import uuid
 
 import json
 import queue
+import re
+import sys
+import traceback
 import threading
 from types import SimpleNamespace
 
@@ -21,6 +24,21 @@ from bx import ia_geral as ia
 from bx.api.deps import Scope, scoped
 from bx.auth.core import audit
 from bx.db.models import IAGeralConversa
+
+
+_SEGREDO = re.compile(r"(sk-ant-[\w-]+|bx[ko]?_[\w-]{8,}|EAA[\w]{20,}|Bearer\s+\S+|eyJ[\w.-]{20,})")
+
+
+def _limpo(texto: str) -> str:
+    return _SEGREDO.sub("[chave]", texto)
+
+
+def _falha(e: Exception) -> str:
+    """Registra no log do servidor a causa (sem chaves) e devolve uma linha curta para a tela."""
+    pilha = "".join(traceback.format_exception(type(e), e, e.__traceback__)[-6:])
+    print(f"[ia_geral] {_limpo(pilha)}", file=sys.stderr, flush=True)
+    msg = _limpo(str(e)).strip().splitlines()[0][:220] if str(e).strip() else ""
+    return f"IA Geral falhou: {type(e).__name__}" + (f" — {msg}" if msg else "")
 
 router = APIRouter(prefix="/api")
 MAX_ANEXOS = 8
@@ -123,7 +141,7 @@ def _turno(sc, mensagem: str, conversa_id, arquivos: list[tuple[str, bytes]], em
         raise HTTPException(503, str(e))
     except Exception as e:  # erro da API: nada do turno fica gravado
         sc.db.rollback()
-        raise HTTPException(502, f"IA Geral falhou: {type(e).__name__}")
+        raise HTTPException(502, _falha(e))
     for a in t.artefatos + feitas:
         a["turno"] = turno_n
     if c is None:
@@ -186,7 +204,7 @@ def turno_stream(mensagem: str = Form(..., min_length=1, max_length=20000), conv
         except HTTPException as e:
             fila.put({"t": "erro", "status": e.status_code, "detalhe": str(e.detail)})
         except Exception as e:   # nunca vaza detalhe interno
-            fila.put({"t": "erro", "status": 500, "detalhe": f"IA Geral falhou: {type(e).__name__}"})
+            fila.put({"t": "erro", "status": 500, "detalhe": _falha(e)})
         finally:
             fila.put(FIM)
 
