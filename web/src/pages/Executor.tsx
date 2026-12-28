@@ -9,7 +9,7 @@ type Plano = { id: string; atuacao: string; versao: number; status: string; tare
 type Cred = { nome: string; onde: string; uso?: string; configurada?: boolean };
 type Atuacao = { id: string; nome: string; fuso: string; repos: string[]; ferramentas: string[]; credenciais: Cred[]; tetos: Record<string, number>; modo: string;
   plano: Plano | null; propostas: number; ultima_execucao: { tarefa: string; status: string; em: string } | null; metas_fora: number; metas_ok: number; metas_sem_dado: number };
-type Visao = { modo: string; config: { autonomia_claude: string }; heartbeat_ligado: boolean; tick_s: number; instancias: { instancia: string; ultimo: string; vivo: boolean; ticks: number }[];
+type Visao = { modo: string; config: { autonomia_claude: string; atendimento_inicio?: string }; heartbeat_ligado: boolean; tick_s: number; instancias: { instancia: string; ultimo: string; vivo: boolean; ticks: number }[];
   tipos: Record<string, { executor: string; risco: string; descricao: string }>; atuacoes: Atuacao[]; outbox: Record<string, number>; binary_plat: { url: string; modelo: string; chave_configurada: boolean } };
 type Meta = { id: string; metrica: string; periodo: string; alvo: number; direcao: string; unidade: string; ativo: boolean; origem: string; valor: number | null; dia: string | null; fonte: string | null; status: string };
 type Acao = { id: string; atuacao: string; tipo: string; risco: string; destino_ref: string | null; conteudo: Record<string, any>; status: string; decidido_por: string | null; motivo: string | null; expira_em: string | null; criado_em: string };
@@ -67,6 +67,10 @@ function Topo({ v }: { v: Visao }) {
         <div className="small muted">{v.binary_plat.chave_configurada ? "chave no cofre" : "sem chave (BX_BINARY_PLAT_KEY): só dry_run"}</div></div>
       <div className="card tight"><div className="eyebrow">Sessão Claude</div><strong>{v.config.autonomia_claude === "aplicar" ? "aplica dentro dos tetos" : "propõe; humano aprova"}</strong>
         <div className="small muted">vídeo: só Opus</div></div>
+      <div className="card tight"><div className="eyebrow">Atendimento</div>
+        <strong>{v.config.atendimento_inicio && new Date() < new Date(v.config.atendimento_inicio + "T00:00:00-03:00")
+          ? `começa em ${v.config.atendimento_inicio.split("-").reverse().join("/")}` : "liberado"}</strong>
+        <div className="small muted">antes da data, tudo fica em dry-run</div></div>
     </div>
   );
 }
@@ -415,6 +419,9 @@ function Agentes({ v, mudou }: { v: Visao; mudou: () => void }) {
     if (!window.confirm("Revogar? O agente para na hora.")) return;
     try { await api(`/w/${slug}/executor/tokens/${id}`, { method: "DELETE" }); q.reload(); } catch (e) { setErr(e as ApiError); }
   }
+  async function inicio(d: string) {
+    try { await api(`/w/${slug}/executor/config`, { method: "PUT", body: { atendimento_inicio: d } }); mudou(); } catch (e) { setErr(e as ApiError); }
+  }
   async function autonomia(a: string) {
     try { await api(`/w/${slug}/executor/config`, { method: "PUT", body: { autonomia_claude: a } }); mudou(); } catch (e) { setErr(e as ApiError); }
   }
@@ -433,6 +440,8 @@ function Agentes({ v, mudou }: { v: Visao; mudou: () => void }) {
             <span className="small">Autonomia da sessão Claude:</span>
             <button className={`btn sm ${v.config.autonomia_claude === "propor" ? "" : "ghost"}`} onClick={() => autonomia("propor")}>Propõe, humano aprova</button>
             <button className={`btn sm ${v.config.autonomia_claude === "aplicar" ? "" : "ghost"}`} onClick={() => autonomia("aplicar")}>Aplica dentro dos tetos</button>
+            <span className="small" style={{ marginLeft: 16 }}>Início do atendimento:</span>
+            <input type="date" defaultValue={v.config.atendimento_inicio || ""} onBlur={(e) => inicio(e.target.value)} />
           </div>
         )}
       </div>

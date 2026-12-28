@@ -29,7 +29,7 @@ def _latest(sc: Scope) -> ScanSnapshot | None:
 def overview(sc: Scope = Depends(scoped("scanner.read"))):
     snap = _latest(sc)
     s = get_settings()
-    base = {"live_disponivel": bool(s.chatwoot_token), "rodando": _running.locked()}
+    base = {"live_disponivel": bool(__import__("bx.cofre").cofre.chatwoot_token()), "rodando": _running.locked()}
     if snap is None:
         return base | {"snapshot": None}
     hist = sc.db.execute(select(ScanSnapshot.id, ScanSnapshot.generated_at, ScanSnapshot.window_days, ScanSnapshot.created_by)
@@ -124,8 +124,9 @@ def rodar(dias: int = 30, sc: Scope = Depends(scoped("scanner.write"))):
     if killed or row is None or row.mode == "off":
         raise HTTPException(409, "integração scanner em off ou com kill switch")
     s = get_settings()
-    if not s.chatwoot_token and _runner is None:
-        raise HTTPException(409, "BX_CHATWOOT_TOKEN não configurado: use a importação de snapshot")
+    tok = __import__("bx.cofre").cofre.chatwoot_token()
+    if not tok and _runner is None:
+        raise HTTPException(409, "token do Chatwoot não está no cofre (Integrações): use a importação de snapshot")
     if not _running.acquire(blocking=False):
         raise HTTPException(409, "já existe uma varredura em andamento")
     dias = max(1, min(dias, 90))
@@ -141,7 +142,7 @@ def rodar(dias: int = 30, sc: Scope = Depends(scoped("scanner.write"))):
             else:
                 from bx.scanner.chatwoot import meta_graph, scan
                 meta = meta_graph(s.meta_token.get_secret_value()) if s.meta_token else None
-                snap = scan(s.chatwoot_url, s.chatwoot_token.get_secret_value(), days=dias, meta=meta, log=lambda m: None)
+                snap = scan(s.chatwoot_url, tok, days=dias, meta=meta, log=lambda m: None)
             with factory()() as db:
                 _gravar(db, snap, actor)
                 db.commit()

@@ -16,8 +16,9 @@ NOMES = {
     "binary_plat_url": "Binary plat · URL da API",
     "polimata_url": "Polímata · URL do MCP",
     "polimata_token": "Polímata · token",
+    "chatwoot_token": "Chatwoot · token de acesso (leitura das conversas)",
 }
-SEGREDOS = {"binary_plat_key", "polimata_token"}
+SEGREDOS = {"binary_plat_key", "polimata_token", "chatwoot_token"}
 _lock = threading.Lock()
 
 
@@ -72,3 +73,9 @@ def estado() -> list[dict]:
             item["valor"] = v   # URLs não são segredo
         out.append(item)
     return out
+
+
+def chatwoot_token() -> str | None:
+    from bx.settings import get_settings
+    t = get_settings().chatwoot_token
+    return t.get_secret_value() if t else get("chatwoot_token")

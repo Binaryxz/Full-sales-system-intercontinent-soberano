@@ -1021,3 +1021,22 @@ def test_cofre_so_superadmin_e_nunca_devolve_segredo(app_client, tmp_path, monke
     assert oct((tmp_path / "cofre.json").stat().st_mode)[-3:] == "600"
     c.put("/api/cofre/binary_plat_key", json={"valor": ""}, headers=H)
     assert cofre.get("binary_plat_key") is None
+
+
+def test_atendimento_so_a_partir_da_data(app_client):
+    from datetime import date
+    from sqlalchemy import select
+    from bx.atendimento import limitar
+    from bx.db.models import Workspace
+    from bx.db.session import factory
+    c = app_client
+    login(c, "diretor@binaryxz.com")
+    assert c.put("/api/w/binary/executor/config", json={"atendimento_inicio": "2027-01-04"}, headers=H).status_code == 200
+    assert c.put("/api/w/binary/executor/config", json={"atendimento_inicio": "04/01"}, headers=H).status_code == 422
+    with factory()() as db:
+        ws = db.scalar(select(Workspace).where(Workspace.slug == "binary"))
+        assert limitar(db, ws, "on", hoje=date(2027, 1, 3)) == "dry_run"
+        assert limitar(db, ws, "canary", hoje=date(2027, 1, 3)) == "dry_run"
+        assert limitar(db, ws, "off", hoje=date(2027, 1, 3)) == "off"
+        assert limitar(db, ws, "on", hoje=date(2027, 1, 4)) == "on"
+    assert c.put("/api/w/binary/executor/config", json={"atendimento_inicio": ""}, headers=H).status_code == 200

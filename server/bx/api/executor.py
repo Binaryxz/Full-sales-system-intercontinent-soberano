@@ -97,7 +97,7 @@ def visao(sc: EScope = Depends(escopo("executor.read", "executor.read"))):
     agora = datetime.now(timezone.utc)
     tick = get_settings().executor_tick_s
     s = get_settings()
-    configurado = {"BX_BINARY_PLAT_KEY": bool(s.binary_plat_key or __import__("bx.cofre").cofre.get("binary_plat_key")), "BX_CHATWOOT_TOKEN": bool(s.chatwoot_token),
+    configurado = {"BX_BINARY_PLAT_KEY": bool(s.binary_plat_key or __import__("bx.cofre").cofre.get("binary_plat_key")), "BX_CHATWOOT_TOKEN": bool(__import__("bx.cofre").cofre.chatwoot_token()),
                    "BX_BRAVE_KEY": bool(s.brave_key)}
     atuacoes = []
     for a in do_workspace(ws.slug):
@@ -124,12 +124,16 @@ def visao(sc: EScope = Depends(escopo("executor.read", "executor.read"))):
 
 
 class ConfigIn(BaseModel):
-    autonomia_claude: str = Field(pattern="^(propor|aplicar)$")
+    autonomia_claude: str | None = Field(None, pattern="^(propor|aplicar)$")
+    atendimento_inicio: str | None = Field(None, pattern=r"^(\d{4}-\d{2}-\d{2})?$")   # vazio remove a trava
 
 
 @router.put("/w/{ws_slug}/executor/config")
 def put_config(body: ConfigIn, sc: EScope = Depends(escopo("executor.write"))):
-    cfg = S.salvar_config(sc.db, sc.ws, autonomia_claude=body.autonomia_claude)
+    kw = {k: v for k, v in body.model_dump().items() if v is not None}
+    if not kw:
+        raise HTTPException(422, "nada para salvar")
+    cfg = S.salvar_config(sc.db, sc.ws, **kw)
     audit(sc.db, sc.actor, "executor.config", workspace_id=sc.ws.id, detail=body.model_dump())
     sc.db.commit()
     return cfg

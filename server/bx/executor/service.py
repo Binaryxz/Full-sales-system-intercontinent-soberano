@@ -72,7 +72,8 @@ def modo(db: Db, ws: Workspace, atuacao: str | None = None) -> str:
         (KillSwitchRow.scope == "workspace") | ((KillSwitchRow.scope == "integration") & KillSwitchRow.value.in_(alvos))))
     if killed:
         return "off"
-    m = setting(db, ws).mode
+    from bx.atendimento import limitar
+    m = limitar(db, ws, setting(db, ws).mode)
     return "dry_run" if m == "shadow" else ("on" if m in ("on", "canary", "allowlist") else m)
 
 

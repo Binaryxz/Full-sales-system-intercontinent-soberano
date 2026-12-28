@@ -372,7 +372,7 @@ def conversas(code: str, fonte: str = "todas", resultado: str | None = None, q: 
     limite = max(1, min(limite, 200))
     ini = (max(pagina, 1) - 1) * limite
     return {"total": len(itens), "itens": itens[ini:ini + limite], "chatwoot_caixas": len(_caixas(v)),
-            "chatwoot_ao_vivo": bool(get_settings().chatwoot_token)}
+            "chatwoot_ao_vivo": bool(__import__("bx.cofre").cofre.chatwoot_token())}
 
 
 @router.get("/w/{ws_slug}/verticais/{code}/conversas/importada/{cid}")
@@ -399,11 +399,11 @@ def conversa_chatwoot(code: str, conta: int, conv: int, sc: EScope = Depends(esc
     out = {"fonte": "chatwoot", "contato": c.get("contato"), "etiquetas": c.get("labels") or [], "ao_vivo": False,
            "deep_link": f"{base}/app/accounts/{conta}/conversations/{conv}",
            "mensagens": [{"t": m.get("t") or m.get("em"), "de": m.get("de"), "texto": m.get("texto")} for m in c.get("historico") or []]}
-    tok = get_settings().chatwoot_token
+    tok = __import__("bx.cofre").cofre.chatwoot_token()
     if tok:
         try:
             http = _chatwoot_http or httpx.Client(timeout=15)
-            r = http.get(f"{base}/api/v1/accounts/{conta}/conversations/{conv}/messages", headers={"api_access_token": tok.get_secret_value()})
+            r = http.get(f"{base}/api/v1/accounts/{conta}/conversations/{conv}/messages", headers={"api_access_token": tok})
             if r.status_code == 200:
                 msgs = []
                 for m in r.json().get("payload", []):
