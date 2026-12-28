@@ -42,8 +42,7 @@ def _killed(sc: Scope) -> bool:
 @router.get("/w/{ws_slug}/ai/factory")
 def factory_overview(sc: Scope = Depends(scoped("ai.read"))) -> dict:
     integ = _integration(sc)
-    from bx.atendimento import limitar
-    out: dict[str, Any] = {"mode": limitar(sc.db, sc.ws, integ.mode) if integ else "off", "killed": _killed(sc),
+    out: dict[str, Any] = {"mode": integ.mode if integ else "off", "killed": _killed(sc),
                            "actions": {k: {"permission": p, "risk": r} for k, (p, r) in ACTION_TOOLS.items()}}
     try:
         c = client()
@@ -73,8 +72,7 @@ def executar(db, ws, role: str | None, actor: str, tool: str, arguments: dict, r
     killed = db.scalar(select(KillSwitchRow.id).where(
         KillSwitchRow.workspace_id == ws.id, KillSwitchRow.released_at.is_(None),
         (KillSwitchRow.scope == "workspace") | ((KillSwitchRow.scope == "integration") & (KillSwitchRow.value == "polimata")))) is not None
-    from bx.atendimento import limitar
-    g = guard(tool, mode=limitar(db, ws, integ.mode) if integ else "off", role=role, killed=killed, workspace_slug=ws.slug,
+    g = guard(tool, mode=integ.mode if integ else "off", role=role, killed=killed, workspace_slug=ws.slug,
               core_training_authorized=bool(integ and integ.config.get("core_training_authorized")), can=can)
     detail = {"tool": tool, "args_keys": sorted(arguments), "reason": reason, "guard": g.reason}
     if tool in READ_TOOLS and not can(role, "ai.read"):

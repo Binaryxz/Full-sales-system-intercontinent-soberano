@@ -72,8 +72,7 @@ def modo(db: Db, ws: Workspace, atuacao: str | None = None) -> str:
         (KillSwitchRow.scope == "workspace") | ((KillSwitchRow.scope == "integration") & KillSwitchRow.value.in_(alvos))))
     if killed:
         return "off"
-    from bx.atendimento import limitar
-    m = limitar(db, ws, setting(db, ws).mode)
+    m = setting(db, ws).mode
     return "dry_run" if m == "shadow" else ("on" if m in ("on", "canary", "allowlist") else m)
 
 
@@ -443,9 +442,10 @@ def _rascunhar(c: Ctx) -> tuple[str, dict]:
     rag_id = config(c.db, c.ws).get("rag", {}).get(c.a["id"])
     from bx.verticais.service import prompt_do_sdr  # o prompt do SDR da vertical (editável na tela) manda
     base = prompt_do_sdr(c.db, c.ws, c.a["id"]) or f"Você escreve a PRÓXIMA mensagem do time comercial ({c.a['nome']})."
+    from bx import atendimento as reunioes
     system = (base + "\nSiga as regras do dono e os aprendizados abaixo. Nunca diga que a pessoa pediu, se cadastrou ou "
               "demonstrou interesse. Uma mensagem curta, uma etapa por vez, no idioma da conversa. Se a pessoa pediu para "
-              "sair, responda apenas: NAO_ENVIAR.\n\n" + regras[:12000])
+              "sair, responda apenas: NAO_ENVIAR." + reunioes.regra(c.db, c.ws) + "\n\n" + regras[:12000])
     feitos, erros, bloqueados = 0, 0, 0
     for cv in cands:
         hist = "\n".join(f"{'NÓS' if m['de'] == 'nos' else 'CONTATO'}: {m.get('texto', '')}" for m in (cv.get("historico") or [])[-12:])
@@ -459,7 +459,7 @@ def _rascunhar(c: Ctx) -> tuple[str, dict]:
             erros += 1
             c.run.erro = str(e)[:500]
             continue
-        if not texto or "NAO_ENVIAR" in texto or PROIBIDO.search(_norm(texto)):
+        if not texto or "NAO_ENVIAR" in texto or PROIBIDO.search(_norm(texto)) or reunioes.cita_data_antes(c.db, c.ws, texto):
             bloqueados += 1
             continue
         c.db.add(ExecAction(workspace_id=c.ws.id, atuacao=c.a["id"], run_id=c.run.id, tipo="mensagem", risco="R2",

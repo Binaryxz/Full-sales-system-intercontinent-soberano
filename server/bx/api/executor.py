@@ -125,7 +125,7 @@ def visao(sc: EScope = Depends(escopo("executor.read", "executor.read"))):
 
 class ConfigIn(BaseModel):
     autonomia_claude: str | None = Field(None, pattern="^(propor|aplicar)$")
-    atendimento_inicio: str | None = Field(None, pattern=r"^(\d{4}-\d{2}-\d{2})?$")   # vazio remove a trava
+    reunioes_a_partir: str | None = Field(None, pattern=r"^(\d{4}-\d{2}-\d{2})?$")   # vazio remove a regra
 
 
 @router.put("/w/{ws_slug}/executor/config")

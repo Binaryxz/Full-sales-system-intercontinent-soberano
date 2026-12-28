@@ -129,7 +129,8 @@ def orquestrar(db: Db, ws: Workspace, v: Vertical, prompt: str, alvo: str, por: 
         if plat is None:
             raise RuntimeError("Binary plat sem chave (BX_BINARY_PLAT_KEY): a orquestradora não roda")
         ia = vs.ia_ativa(db, ws, v.code, "orquestradora")
-        sistema = SISTEMA.format(nome=v.nome) + ("\n\nInstruções próprias desta orquestradora:\n" + ia.prompt if ia else "")
+        from bx import atendimento as reunioes
+        sistema = SISTEMA.format(nome=v.nome) + reunioes.regra(db, ws) + ("\n\nInstruções próprias desta orquestradora:\n" + ia.prompt if ia else "")
         try:
             bruto = plat.chat(sistema, "LEITURA DA VERTICAL:\n" + json.dumps(ctx, ensure_ascii=False, default=str)[:60000] +
                               "\n\nPEDIDO:\n" + prompt, max_tokens=3000, model=ia.modelo if ia else None)

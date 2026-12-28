@@ -1023,20 +1023,25 @@ def test_cofre_so_superadmin_e_nunca_devolve_segredo(app_client, tmp_path, monke
     assert cofre.get("binary_plat_key") is None
 
 
-def test_atendimento_so_a_partir_da_data(app_client):
+
+def test_reunioes_so_a_partir_da_data(app_client):
     from datetime import date
     from sqlalchemy import select
-    from bx.atendimento import limitar
+    from bx import atendimento as r
     from bx.db.models import Workspace
     from bx.db.session import factory
     c = app_client
     login(c, "diretor@binaryxz.com")
-    assert c.put("/api/w/binary/executor/config", json={"atendimento_inicio": "2027-01-04"}, headers=H).status_code == 200
-    assert c.put("/api/w/binary/executor/config", json={"atendimento_inicio": "04/01"}, headers=H).status_code == 422
+    assert c.put("/api/w/binary/executor/config", json={"reunioes_a_partir": "2027-01-04"}, headers=H).status_code == 200
+    assert c.put("/api/w/binary/executor/config", json={"reunioes_a_partir": "04/01"}, headers=H).status_code == 422
+    hoje = date(2026, 12, 28)
     with factory()() as db:
         ws = db.scalar(select(Workspace).where(Workspace.slug == "binary"))
-        assert limitar(db, ws, "on", hoje=date(2027, 1, 3)) == "dry_run"
-        assert limitar(db, ws, "canary", hoje=date(2027, 1, 3)) == "dry_run"
-        assert limitar(db, ws, "off", hoje=date(2027, 1, 3)) == "off"
-        assert limitar(db, ws, "on", hoje=date(2027, 1, 4)) == "on"
-    assert c.put("/api/w/binary/executor/config", json={"atendimento_inicio": ""}, headers=H).status_code == 200
+        assert "04/01/2027" in r.regra(db, ws, hoje) and r.regra(db, ws, date(2027, 1, 4)) == ""
+        assert r.cita_data_antes(db, ws, "Que tal dia 30/12 às 10h?", hoje)
+        assert r.cita_data_antes(db, ws, "Posso dia 2 de janeiro?", hoje)
+        assert not r.cita_data_antes(db, ws, "Que tal 05/01 às 10h?", hoje)
+        assert not r.cita_data_antes(db, ws, "A partir de 4 de janeiro de 2027 tenho agenda.", hoje)
+        assert not r.cita_data_antes(db, ws, "Fechamos em 15/11/2026 com 40% de economia.", hoje)
+        assert not r.cita_data_antes(db, ws, "Dia 30/12 às 10h?", date(2027, 1, 5))
+    assert c.put("/api/w/binary/executor/config", json={"reunioes_a_partir": ""}, headers=H).status_code == 200
