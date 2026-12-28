@@ -9,6 +9,7 @@ A chave da Anthropic fica no cofre do servidor (anthropic_key).
 """
 from __future__ import annotations
 
+import httpx
 import json
 import re
 import uuid
@@ -255,6 +256,13 @@ class BinaryMotor:
                 url = f"{motor.plat.base_url}/chat/completions"
                 hdr = {"Authorization": f"Bearer {motor.plat.key}", "x-api-key": motor.plat.key}
                 enviado = 0
+                try:
+                    yield from self._ler(url, hdr, corpo)
+                except httpx.TransportError:      # a plat fechou a conexão no meio: refaz sem stream no fim
+                    self.falhou = True
+
+            def _ler(self, url, hdr, corpo):
+                enviado = 0
                 with motor.plat.http.stream("POST", url, headers=hdr, json=corpo) as r:
                     if r.status_code >= 400:
                         r.read()
@@ -285,13 +293,19 @@ class BinaryMotor:
                             enviado = len(visivel)
 
             def get_final_message(self):
-                if not self.bruto.strip():   # formato de stream inesperado: refaz sem stream em vez de responder vazio
+                if getattr(self, "falhou", False) or not self.bruto.strip():   # stream caiu ou veio vazio: refaz sem stream
                     return motor.create(system=system, messages=messages, max_tokens=max_tokens)
                 return motor._resposta(self.bruto)
         return _St()
 
     def create(self, *, system, messages, max_tokens=16000, **_):
-        d = self.plat._req("POST", "/chat/completions", json=self._corpo(system, messages, max_tokens) | {"stream": False})
+        for tentativa in range(3):
+            try:
+                d = self.plat._req("POST", "/chat/completions", json=self._corpo(system, messages, max_tokens) | {"stream": False})
+                break
+            except httpx.TransportError:
+                if tentativa == 2:
+                    raise RuntimeError("a Binary plat fechou a conexão três vezes; tente de novo em instantes") from None
         return self._resposta(d["choices"][0]["message"].get("content") or "")
 
 

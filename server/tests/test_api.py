@@ -1486,3 +1486,27 @@ def test_motor_binary_streaming_esconde_blocos():
     texto = "".join(e["d"] for e in eventos if e["t"] == "texto")
     assert texto.strip() == "Olá, vou ler o panorama.", texto
     assert r.stop_reason == "tool_use" and r.content[-1].name == "panorama"
+
+
+def test_motor_binary_stream_caido_refaz_sem_stream():
+    import httpx
+    import json as _j
+    from contextlib import contextmanager
+    from types import SimpleNamespace as NS
+    from bx import ia_geral as ia
+    def linhas():
+        yield f"data: {_j.dumps({'choices': [{'delta': {'content': 'Olá, o sal'}}]})}"
+        raise httpx.RemoteProtocolError("peer closed connection without sending complete message body")
+
+    @contextmanager
+    def stream(method, url, headers, json):
+        yield NS(status_code=200, iter_lines=linhas)
+    chamadas = []
+    def _req(metodo, caminho, json):
+        chamadas.append(caminho)
+        if len(chamadas) == 1:
+            raise httpx.RemoteProtocolError("caiu de novo")
+        return {"choices": [{"message": {"content": "Olá, o saldo é US$ 99."}}]}
+    m = ia.BinaryMotor(NS(base_url="https://plat/v1", key="k", http=NS(stream=stream), _req=_req), "qwen3.6-binary-35b-a3b")
+    r = ia._chamar(m, dict(system="s", messages=[{"role": "user", "content": "saldo?"}], max_tokens=100), lambda e: None)
+    assert r.stop_reason == "end_turn" and "US$ 99" in r.content[0].text and len(chamadas) == 2
