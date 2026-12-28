@@ -78,3 +78,38 @@ def _zip(arquivos: dict) -> bytes:
         for n, t in arquivos.items():
             z.writestr(n, t)
     return buf.getvalue()
+
+
+DIARIO = """# Diário de experimentos – 2026-12-10
+
+## Indicadores do dia
+
+- data: 2026-12-10
+- enviados: 113
+- followups: 96
+- optouts: 8
+- respostas: 11
+- reunioes: 2
+
+| Fonte | invited | replied |
+|---|---|---|
+| cold_email | 712 | 1 |
+"""
+
+
+def test_diario_markdown_vira_totais_do_dia():
+    lote = imp.ler("research/journal/2026-12-10.md", DIARIO.encode())
+    t = lote.totais["2026-12-10"]
+    assert t["disparos"] == 113 and t["followups"] == 96 and t["optout"] == 8 and t["respostas"] == 11 and t["reunioes"] == 2
+    assert "data" not in t and not lote.avisos
+    ruim = imp.ler("nota.md", b"# sem data\n- algo: 3\n")
+    assert ruim.avisos and not ruim.totais
+
+
+def test_placar_ab_vira_versoes_por_segmento():
+    d = {"_nota": "x", "adv": [{"id": "adv_v1", "ativo": True, "env": 500, "pos": 25, "neg": 5, "txt": "texto de teste com R$ 1.000"}],
+         "cont": [{"id": "cont_B", "ativo": False, "env": 200, "pos": 6, "neg": 1, "txt": "texto antigo, fone +55 11 98888-7777"}]}
+    lote = imp.ler("variantes.json", json.dumps(d).encode())
+    assert [(p["etapa"], p["chave"], p["enviadas"], p["positivas"], p["respostas"], p["ativo"]) for p in lote.placar] == [
+        ("abertura_adv", "ab:adv_v1", 500, 25, 30, True), ("abertura_cont", "ab:cont_b", 200, 6, 7, False)]
+    assert "98888" not in lote.placar[1]["texto"] and not lote.conversas

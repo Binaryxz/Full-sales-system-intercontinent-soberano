@@ -20,6 +20,7 @@ from bx.verticais.seed import INSTRUCOES, PAPEIS, VERTICAIS
 MIN_USOS = 3          # texto usado menos que isso não vira versão (mensagem personalizada)
 MIN_AMOSTRA = 20      # versão com menos envios não vira aprendizado
 FONTE_IMP = "importacao"
+FONTE_AB = "placar_ab"
 DIARIAS = ("conversas_iniciadas", "conversas_recebidas", "respostas", "positivas", "conversoes", "optout",
            "mensagens_enviadas", "mensagens_recebidas")
 
@@ -63,11 +64,11 @@ def semear(db: Db, ws: Workspace, actor: str = "seed") -> dict:
                 db.add(Goal(workspace_id=ws.id, atuacao=K(v["code"]), metrica=metrica, periodo=periodo, alvo=alvo, direcao=direcao,
                             unidade=unidade, origem=origem, updated_by=actor))
                 n["metas"] += 1
-    if not db.scalar(select(Instruction.id).where(Instruction.workspace_id == ws.id)):
-        for slug, vert, texto in INSTRUCOES:
-            if slug == ws.slug:
-                db.add(Instruction(workspace_id=ws.id, vertical=vert, origem="opus", texto=texto, status="registrada", por=actor))
-                n["instrucoes"] += 1
+    textos = set(db.scalars(select(Instruction.texto).where(Instruction.workspace_id == ws.id)))
+    for slug, vert, texto in INSTRUCOES:
+        if slug == ws.slug and texto not in textos:
+            db.add(Instruction(workspace_id=ws.id, vertical=vert, origem="opus", texto=texto, status="registrada", por=actor))
+            n["instrucoes"] += 1
     db.flush()
     return n
 
@@ -190,10 +191,11 @@ def importar(db: Db, ws: Workspace, v: Vertical, lote: imp.Lote, arquivo: str, p
             ex.registrar_leitura(db, ws, K(v.code), met[:60], dia, float(val), "planilha")
             planilha += 1
     db.flush()
+    placar = aplicar_placar(db, ws, v.code, lote.placar) if lote.placar else 0
     r = recalcular(db, ws, v.code, por)
-    b.tipo = "conversas" if lote.conversas else "totais"
+    b.tipo = "conversas" if lote.conversas else "placar" if placar and not lote.totais else "totais"
     b.resumo = {"arquivos": lote.arquivos, "conversas_novas": novas, "conversas_atualizadas": atualizadas,
-                "leituras_planilha": planilha, "avisos": lote.avisos[:50], **r}
+                "leituras_planilha": planilha, "variantes_placar": placar, "avisos": lote.avisos[:50], **r}
     audit(db, por, "vertical.importacao", workspace_id=ws.id, target=v.code, detail={k: b.resumo[k] for k in
           ("arquivos", "conversas_novas", "conversas_atualizadas", "leituras_planilha")})
     return {"lote": str(b.id), **b.resumo}
@@ -202,6 +204,29 @@ def importar(db: Db, ws: Workspace, v: Vertical, lote: imp.Lote, arquivo: str, p
 def _conversa(row: VConversation) -> imp.Conversa:
     return imp.Conversa(row.chave, row.canal, row.contato,
                         [imp.Msg(datetime.fromisoformat(m["t"]), m["de"], m.get("texto") or "") for m in row.mensagens or []])
+
+
+def aplicar_placar(db: Db, ws: Workspace, code: str, placar: list[dict], dia: str | None = None) -> int:
+    """Placar A/B já contado (ex.: variantes.json da Core): cada variante vira versão da sua etapa (abertura_<segmento>)
+    e o placar substitui o anterior. A taxa entra no mesmo relatório e nos mesmos aprendizados das conversas importadas."""
+    dia = dia or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    n = 0
+    for x in placar:
+        m = db.scalar(select(MessageVersion).where(MessageVersion.workspace_id == ws.id, MessageVersion.vertical == code,
+                                                   MessageVersion.etapa == x["etapa"], MessageVersion.chave == x["chave"]))
+        if m is None:
+            m = MessageVersion(workspace_id=ws.id, vertical=code, etapa=x["etapa"], chave=x["chave"], versao=0, texto=x["texto"],
+                               origem=FONTE_AB, primeiro_uso=None)
+            db.add(m)
+            db.flush()
+        m.texto = x["texto"]
+        m.status = "ativa" if x["ativo"] else "arquivada"
+        db.execute(delete(MessageStat).where(MessageStat.version_id == m.id, MessageStat.fonte == FONTE_AB))
+        db.add(MessageStat(workspace_id=ws.id, version_id=m.id, dia=dia, fonte=FONTE_AB, enviadas=x["enviadas"],
+                           respostas=x["respostas"], positivas=x["positivas"], conversoes=0, optout=0))
+        n += 1
+    db.flush()
+    return n
 
 
 def recalcular(db: Db, ws: Workspace, code: str, por: str = "sistema") -> dict:
@@ -391,8 +416,10 @@ def metricas(db: Db, ws: Workspace, v: Vertical, dias: int = 90) -> dict:
     tot = {}
     for janela in (7, 30, dias):
         ini, rec = soma("conversas_iniciadas", janela), soma("conversas_recebidas", janela)
-        t = {m: soma(m, janela) for m in ("conversas_iniciadas", "conversas_recebidas", "respostas", "positivas", "conversoes",
-                                          "optout", "mensagens_enviadas", "mensagens_recebidas", "reunioes", "disparos", "ligacoes", "leads")}
+        extras = {m for x in serie.values() for m in x if not m.startswith("taxa")}
+        t = {m: soma(m, janela) for m in {"conversas_iniciadas", "conversas_recebidas", "respostas", "positivas", "conversoes",
+                                          "optout", "mensagens_enviadas", "mensagens_recebidas", "reunioes", "disparos", "ligacoes",
+                                          "leads"} | extras}
         t.update(taxa_resposta=taxa(t["respostas"], ini), taxa_optout=taxa(t["optout"], ini),
                  taxa_positiva=taxa(t["positivas"], ini + rec), taxa_conversao=taxa(t["conversoes"], ini + rec))
         tot[f"{janela}d"] = t

@@ -940,3 +940,36 @@ def test_verticais_importacao_versoes_metas_orquestracao_e_instrucoes(app_client
     # logs da vertical
     lg = d.get("/api/w/binary/verticais/fintech/logs").json()
     assert any(e["acao"] == "vertical.importacao" for e in lg["eventos"])
+
+
+
+def test_pacote_de_conhecimento_aplica_e_e_idempotente(app_client):
+    c = app_client
+    pac = {"versao": "teste", "verticais": {
+        "core": {"produto": {"nome": "Core teste", "proposta": "parceria de teste com 1% ao mês"},
+                 "metas": [["minutas", 3, "dia", "min", "minutas", "teste"]],
+                 "aprendizados": [["funcionou", "Variante com valor em reais rendeu mais no teste", {"enviadas": 100, "taxa_resposta": 0.05}]],
+                 "leituras": {"2026-12-24": {"minutas": 6}},
+                 "placar": {"dia": "2026-12-25", "variantes": {
+                     "adv": [{"id": "adv_x", "env": 400, "pos": 30, "neg": 2, "txt": "texto A com R$ 2.150", "ativo": True},
+                             {"id": "adv_y", "env": 300, "pos": 3, "neg": 1, "txt": "texto B genérico", "ativo": False}]}}},
+        "fintech": {"caixas": [{"conta": 1, "caixa": 999}]}},
+        "instrucoes": [{"workspace": "core", "vertical": "core", "texto": "Regra de teste da Core"},
+                       {"workspace": "binary", "vertical": None, "texto": "Regra de teste da Binary"}]}
+    login(c, "leitor@binaryxz.com")
+    assert c.post("/api/w/binary/verticais/pacote", json=pac, headers=H).status_code == 403   # analista não aplica
+    login(c, "core2@corebr.io")
+    r = c.post("/api/w/core/verticais/pacote", json=pac, headers=H).json()
+    assert r["produto"] == 1 and r["metas"] == 1 and r["aprendizados"] == 1 and r["variantes"] == 2 and r["instrucoes"] == 1
+    assert r["ignoradas"] == ["fintech"]   # vertical de outro workspace não é tocada
+    v = c.get("/api/w/core/verticais/core").json()
+    assert v["vertical"]["produto"]["nome"] == "Core teste" and any(m["metrica"] == "minutas" for m in v["metas"])
+    vers = c.get("/api/w/core/verticais/core/versoes").json()["etapas"]["abertura_adv"]
+    assert [(x["enviadas"], x["positivas"], x["status"]) for x in vers] == [(400, 30, "ativa"), (300, 3, "arquivada")]
+    ins = [i["texto"] for i in c.get("/api/w/core/instrucoes").json()["itens"]]
+    assert "Regra de teste da Core" in ins and "Regra de teste da Binary" not in ins
+    r2 = c.post("/api/w/core/verticais/pacote", json=pac, headers=H).json()
+    assert (r2["produto"], r2["metas"], r2["aprendizados"], r2["instrucoes"]) == (0, 0, 0, 0)
+    assert len(c.get("/api/w/core/verticais/core/versoes").json()["etapas"]["abertura_adv"]) == 2
+    assert c.post("/api/w/core/verticais/pacote", json={"verticais": {"core": {"metas": [["x", 1, "ano", "min", "", ""]]}}},
+                  headers=H).status_code == 422

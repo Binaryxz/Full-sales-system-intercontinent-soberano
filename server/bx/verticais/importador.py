@@ -1,7 +1,8 @@
 """Leitura do histórico que o dono importa por vertical.
 
 Aceita: exportação de conversa do WhatsApp (.txt), planilha (.csv/.xlsx) de mensagens ou de totais por dia,
-JSON (conversas do Chatwoot, snapshot do scanner ou totais por dia) e .zip com qualquer mistura disso.
+JSON (conversas do Chatwoot, snapshot do scanner, totais por dia ou placar A/B de variantes), diário de
+experimentos em Markdown (.md, um dia por arquivo) e .zip com qualquer mistura disso.
 Devolve conversas normalizadas e totais diários; não grava nada. Telefone/e-mail são mascarados no texto.
 """
 from __future__ import annotations
@@ -47,8 +48,10 @@ SINONIMOS = {"disparos": {"disparos", "enviadas", "enviados", "envios", "sent", 
              "respostas": {"respostas", "replies", "respondidas", "responderam"},
              "reunioes": {"reunioes", "reuniao", "meetings", "agendamentos", "agendadas", "calls_booked"},
              "conversoes": {"conversoes", "vendas", "deals", "fechamentos", "contratos", "clientes"},
-             "ligacoes": {"ligacoes", "calls", "chamadas"}, "optout": {"optout", "opt_out", "sair", "descadastros"},
-             "leads": {"leads", "novos_leads", "contatos_novos"}}
+             "ligacoes": {"ligacoes", "calls", "chamadas"}, "optout": {"optout", "optouts", "opt_out", "opt_outs", "sair", "descadastros"},
+             "leads": {"leads", "novos_leads", "contatos_novos"}, "followups": {"followups", "follow_ups", "fups"},
+             "falhas": {"falhas", "failed", "erros"}, "optins": {"optins", "opt_ins", "opt_in"},
+             "minutas": {"minutas", "cnpjs", "cnpj_recebidos"}}
 
 
 def norm(s: str) -> str:
@@ -94,6 +97,8 @@ class Lote:
     totais: dict[str, dict[str, float]] = field(default_factory=dict)   # dia -> metrica -> valor
     avisos: list[str] = field(default_factory=list)
     arquivos: int = 0
+    # placar A/B já agregado: {etapa, chave, texto, enviadas, positivas, respostas, ativo}
+    placar: list[dict] = field(default_factory=list)
 
 
 # ------------------------------------------------------------------ datas
@@ -270,8 +275,61 @@ def tabela(linhas: list[dict], lote: Lote, meus: set[str], fonte: str, formato: 
     lote.avisos.append(f"{fonte}: não achei coluna de data (data/date/dia/created_at)")
 
 
+# ------------------------------------------------------------------ diário em Markdown
+_DIA_MD = re.compile(r"(\d{4}-\d{2}-\d{2})")
+_IND_MD = re.compile(r"^\s*[-*]\s*([A-Za-zÀ-ú_ ]{2,40}?)\s*:\s*([\d.,]+)\s*$")
+
+
+def diario_md(nome: str, texto: str, lote: Lote) -> None:
+    """Diário de experimentos (um dia): '- enviados: 75', '- respostas: 2'... vira totais do dia. Tabelas são ignoradas."""
+    cab = next((l for l in texto.splitlines() if l.strip()), "")
+    m = _DIA_MD.search(cab) or re.search(r"^\s*[-*]\s*data\s*:\s*(\d{4}-\d{2}-\d{2})", texto, re.M | re.I) or _DIA_MD.search(nome)
+    if not m:
+        lote.avisos.append(f"{nome}: diário sem data (AAAA-MM-DD no título ou no nome)")
+        return
+    dia, n = m.group(1), 0
+    for linha in texto.splitlines():
+        mm = _IND_MD.match(linha)
+        if not mm:
+            continue
+        chave = _slug(mm.group(1))
+        if chave in ("data", "dia"):
+            continue
+        v = _num(mm.group(2))
+        if v is None:
+            continue
+        met = next((k for k, sin in SINONIMOS.items() if chave in sin), chave)
+        lote.totais.setdefault(dia, {})
+        lote.totais[dia][met] = lote.totais[dia].get(met, 0) + v
+        n += 1
+    if not n:
+        lote.avisos.append(f"{nome}: nenhum indicador '- nome: número' no diário")
+
+
+# ------------------------------------------------------------------ placar A/B (variantes já contadas)
+def _placar(nome: str, d: dict, lote: Lote) -> bool:
+    """{'adv': [{'id','env','pos','neg','txt','ativo'}], 'cont': [...]} → uma etapa por segmento."""
+    achou = False
+    for seg, itens in d.items():
+        if seg.startswith("_") or not isinstance(itens, list):
+            continue
+        for x in itens:
+            if not (isinstance(x, dict) and x.get("id") and ("env" in x or "enviadas" in x) and (x.get("txt") or x.get("texto"))):
+                continue
+            env = int(_num(x.get("env", x.get("enviadas"))) or 0)
+            pos = int(_num(x.get("pos", x.get("positivas"))) or 0)
+            neg = int(_num(x.get("neg", x.get("negativas"))) or 0)
+            lote.placar.append({"etapa": f"abertura_{_slug(seg)}"[:30], "chave": f"ab:{_slug(str(x['id']))}", "id": str(x["id"])[:60],
+                                "texto": mascarar(str(x.get("txt") or x.get("texto")))[:4000], "enviadas": env, "positivas": pos,
+                                "respostas": pos + neg, "ativo": x.get("ativo", True) is not False})
+            achou = True
+    return achou
+
+
 # ------------------------------------------------------------------ JSON
 def _json(nome: str, d, lote: Lote, meus: set[str], formato: str) -> None:
+    if isinstance(d, dict) and _placar(nome, d, lote):
+        return
     if isinstance(d, dict) and "accounts" in d and "conversations" in d:   # snapshot do scanner
         for c in d["conversations"]:
             msgs = [Msg(_data(m.get("t") or m.get("em")) or datetime.now(timezone.utc), "nos" if m.get("de") == "nos" else "contato",
@@ -312,7 +370,7 @@ def ler(nome: str, dados: bytes, meus: set[str] | None = None, formato: str = "d
             with zipfile.ZipFile(io.BytesIO(dados)) as z:
                 membros = [i for i in z.infolist() if not i.is_dir() and not i.filename.startswith("__MACOSX")]
                 for i in membros[:MAX_ARQUIVOS_ZIP]:
-                    if i.file_size > 50 * 1024 * 1024 or not re.search(r"\.(txt|csv|xlsx|json)$", i.filename, re.I):
+                    if i.file_size > 50 * 1024 * 1024 or not re.search(r"\.(txt|csv|xlsx|json|md)$", i.filename, re.I):
                         continue
                     ler(i.filename if not i.filename.lower().endswith("_chat.txt") else nome[:-4] + ".txt", z.read(i), meus, formato, lote)
                 if len(membros) > MAX_ARQUIVOS_ZIP:
@@ -323,6 +381,8 @@ def ler(nome: str, dados: bytes, meus: set[str] | None = None, formato: str = "d
                 lote.conversas.append(c)
             else:
                 lote.avisos.append(f"{nome}: não parece exportação de conversa do WhatsApp")
+        elif n.endswith(".md"):
+            diario_md(nome, dados.decode("utf-8", errors="replace"), lote)
         elif n.endswith(".csv"):
             tabela(_linhas_csv(dados), lote, meus, nome, formato)
         elif n.endswith((".xlsx", ".xlsm")):
@@ -330,7 +390,7 @@ def ler(nome: str, dados: bytes, meus: set[str] | None = None, formato: str = "d
         elif n.endswith(".json"):
             _json(nome, json.loads(dados.decode("utf-8-sig")), lote, meus, formato)
         else:
-            lote.avisos.append(f"{nome}: formato não suportado (use .txt, .csv, .xlsx, .json ou .zip)")
+            lote.avisos.append(f"{nome}: formato não suportado (use .txt, .md, .csv, .xlsx, .json ou .zip)")
     except Exception as e:  # arquivo ruim não derruba o lote
         lote.avisos.append(f"{nome}: erro ao ler ({type(e).__name__})")
     return lote

@@ -293,9 +293,23 @@ async def importar(code: str, arquivos: list[UploadFile] = File(...), meus_nomes
             raise HTTPException(413, "arquivos grandes demais (máx. 300 MB por envio)")
         imp.ler(f.filename or "arquivo", b, meus, "mdy" if formato_data == "mdy" else "dmy", lote)
         nomes.append(f.filename or "arquivo")
-    if not lote.conversas and not lote.totais:
+    if not lote.conversas and not lote.totais and not lote.placar:
         raise HTTPException(422, {"mensagem": "nada reconhecido nos arquivos", "avisos": lote.avisos[:20]})
     r = vs.importar(sc.db, sc.ws, v, lote, ", ".join(nomes)[:300], sc.actor)
+    sc.db.commit()
+    return r
+
+
+@router.post("/w/{ws_slug}/verticais/pacote")
+def pacote(body: dict, sc: EScope = Depends(escopo("executor.write"))) -> dict:
+    """Aplica o pacote de conhecimento (handoffs) enviado pelo dono. O conteúdo é interno e não vive no repositório."""
+    from bx.verticais import handoffs
+    _garantir(sc)
+    try:
+        r = handoffs.aplicar(sc.db, sc.ws, body, sc.actor)
+    except (handoffs.PacoteInvalido, KeyError, TypeError, ValueError) as e:
+        sc.db.rollback()
+        raise HTTPException(422, f"pacote inválido: {e}")
     sc.db.commit()
     return r
 

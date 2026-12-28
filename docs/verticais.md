@@ -28,6 +28,9 @@ Formatos aceitos:
 - **Planilha** (`.csv`/`.xlsx`) de mensagens, com colunas data, conversa/contato, direção e texto.
 - **Planilha** de totais por dia, com data, disparos, respostas, reuniões, etc. Sinônimos de colunas são aceitos.
 - **JSON** do Chatwoot (conversas com `messages`) ou do scanner.
+- **Diário de experimentos** (`.md`, um dia por arquivo): as linhas `- enviados: 75` viram totais do dia. As tabelas são ignoradas.
+- **Placar A/B** (`.json`, `{"<segmento>": [{"id", "env", "pos", "neg", "txt", "ativo"}]}`): cada variante vira uma versão da
+  etapa `abertura_<segmento>`. O placar novo substitui o anterior.
 - **`.zip`** com qualquer combinação dos formatos acima.
 
 Ao gravar, telefones e e-mails são mascarados. Reimportar atualiza a conversa (pela chave), sem duplicar. Cada importação refaz:
@@ -87,3 +90,14 @@ Requisitos para funcionar em produção:
 - chave da Binary plat no cofre do servidor;
 - URL e token do Polímata configurados;
 - executor ligado (`on`). O padrão é `off`.
+
+## Pacote de conhecimento
+
+O que os handoffs das operações ensinam é conteúdo interno: produto, preços, contrato, placares e regras. Como o repositório
+é público, esse conteúdo não fica no código. O dono aplica um pacote JSON em **Verticais > Aplicar pacote de conhecimento**
+(`POST /api/w/{ws}/verticais/pacote`, permissão `executor.write`).
+
+- O formato está descrito em `bx/verticais/handoffs.py`.
+- O pacote só toca as verticais do workspace aberto; vertical de outro workspace é ignorada.
+- Produto e ICP só são trocados enquanto o dono não editou a vertical na tela.
+- Reaplicar o mesmo pacote não duplica nada.

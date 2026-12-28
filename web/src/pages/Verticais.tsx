@@ -48,6 +48,16 @@ function ListaVerticais() {
   const q = useApi<Lista>(`/w/${slug}/verticais`);
   const [nova, setNova] = useState<{ code: string; nome: string } | null>(null);
   const [err, setErr] = useState<ApiError | null>(null);
+  const [pac, setPac] = useState<string | null>(null);
+  async function aplicarPacote(f: File) {
+    setErr(null); setPac(null);
+    try {
+      const r = await api<Record<string, any>>(`/w/${slug}/verticais/pacote`, { method: "POST", body: JSON.parse(await f.text()) });
+      setPac(`Pacote aplicado: ${r.produto} ajustes de produto/caixas, ${r.metas} metas, ${r.aprendizados} aprendizados, ${r.variantes} variantes do placar, ` +
+        `${r.leituras} leituras e ${r.instrucoes} regras.${r.ignoradas?.length ? ` Ignoradas (outro workspace): ${r.ignoradas.join(", ")}.` : ""}`);
+      q.reload();
+    } catch (e) { setErr(e instanceof ApiError ? e : new ApiError(422, "arquivo não é um JSON válido")); }
+  }
   async function criar() {
     if (!nova) return;
     setErr(null);
@@ -56,7 +66,13 @@ function ListaVerticais() {
   }
   return (
     <Page k="verticais" title="Verticais" art={null}
-      actions={can("executor.write") && <button className="btn ghost" onClick={() => setNova({ code: "", nome: "" })}>Nova vertical</button>}>
+      actions={can("executor.write") && <>
+        <button className="btn ghost" onClick={() => setNova({ code: "", nome: "" })}>Nova vertical</button>
+        <label className="btn ghost" style={{ cursor: "pointer" }}>Aplicar pacote de conhecimento
+          <input type="file" accept=".json" style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; if (f) aplicarPacote(f); e.target.value = ""; }} /></label>
+      </>}>
+      {pac && <div className="notice ok" role="status">{pac}</div>}
+      {err && !nova && <ErrorBox e={err} />}
       {nova && (
         <div className="card row">
           <input aria-label="Código" placeholder="código (ex.: saude)" value={nova.code} style={{ maxWidth: 220 }}
@@ -243,6 +259,8 @@ function Metricas({ d }: { d: Detalhe }) {
       </div>
       <div className="kpis">
         {K.map(([k, l, fmt, s]) => <div key={k} className="card kpi"><div className="l">{l}</div><div className="v">{fmt(t[k])}</div>{s && <div className="s">{s}</div>}</div>)}
+        {Object.keys(t).filter((k) => !K.some(([x]) => x === k) && !!t[k]).sort().map((k) => (
+          <div key={k} className="card kpi"><div className="l">{k.replace(/_/g, " ")}</div><div className="v">{k.startsWith("taxa") ? pct(t[k]) : n0(t[k])}</div><div className="s">planilha, diário ou legado</div></div>))}
       </div>
       <div className="grid two">
         <div className="card"><div className="eyebrow">Conversas por dia</div><Spark values={serie.map((x) => (x.conversas_iniciadas ?? 0) + (x.conversas_recebidas ?? 0))} label="conversas por dia" />
@@ -315,6 +333,8 @@ type Versao = { id: string; versao: number; texto: string; status: string; orige
   enviadas: number; respostas: number; positivas: number; conversoes: number; optout: number; taxa_resposta: number | null; taxa_positiva: number | null;
   taxa_conversao: number | null; taxa_optout: number | null; delta_resposta?: number; delta_conversao?: number };
 const ETAPA: Record<string, string> = { abertura: "Abertura", followup: "Follow-up", primeira_resposta: "Primeira resposta (inbound)" };
+const SEG: Record<string, string> = { adv: "advocacia", cont: "contabilidade" };
+const etapaNome = (e: string) => ETAPA[e] ?? (e.startsWith("abertura_") ? `Abertura · ${SEG[e.slice(9)] ?? e.slice(9)} (placar A/B)` : e);
 
 function Aprendizados({ code }: { code: string }) {
   const { slug, can } = useWs();
@@ -349,7 +369,7 @@ function Aprendizados({ code }: { code: string }) {
             return (
               <div key={etapa} className="tablewrap">
                 <table>
-                  <thead><tr><th>{ETAPA[etapa] ?? etapa}</th><th className="num">Envios</th><th>Resposta</th><th className="num">Positiva</th><th className="num">Conversão</th><th className="num">SAIR</th><th className="num">Δ vs anterior</th><th>Status</th></tr></thead>
+                  <thead><tr><th>{etapaNome(etapa)}</th><th className="num">Envios</th><th>Resposta</th><th className="num">Positiva</th><th className="num">Conversão</th><th className="num">SAIR</th><th className="num">Δ vs anterior</th><th>Status</th></tr></thead>
                   <tbody>{vs.map((v) => (
                     <tr key={v.id}>
                       <td style={{ maxWidth: 460 }}><strong>v{v.versao}</strong> <span className="small muted">{v.origem} · {v.de ?? v.primeiro_uso ?? "—"} → {v.ate ?? "—"}</span><div className="small">{v.texto}</div></td>
@@ -873,9 +893,9 @@ function Importar({ d, mudou }: { d: Detalhe; mudou: () => void }) {
         style={{ borderStyle: "dashed", borderColor: over ? "var(--v)" : undefined, textAlign: "center", padding: 40 }}>
         <div className="eyebrow">Histórico desta vertical</div>
         <h3>Solte aqui as conversas e planilhas</h3>
-        <p className="small muted">Exportação do WhatsApp (.txt ou .zip, uma ou várias conversas) · planilha (.csv/.xlsx) de mensagens (data, conversa, direção, texto) ou de totais por dia (data, disparos, respostas, reuniões…) · JSON do Chatwoot · .zip com tudo junto. Até 300 MB por envio.</p>
+        <p className="small muted">Exportação do WhatsApp (.txt ou .zip, uma ou várias conversas) · planilha (.csv/.xlsx) de mensagens (data, conversa, direção, texto) ou de totais por dia (data, disparos, respostas, reuniões…) · diário de experimentos (.md, um dia por arquivo) · placar A/B de variantes (.json, como o variantes.json da Core) · JSON do Chatwoot · .zip com tudo junto. Até 300 MB por envio.</p>
         <label className="btn ghost" style={{ display: "inline-flex", cursor: "pointer" }}>Escolher arquivos
-          <input type="file" multiple accept=".txt,.zip,.csv,.xlsx,.json" style={{ display: "none" }} onChange={(e) => setFiles([...files, ...Array.from(e.target.files ?? [])])} /></label>
+          <input type="file" multiple accept=".txt,.md,.zip,.csv,.xlsx,.json" style={{ display: "none" }} onChange={(e) => setFiles([...files, ...Array.from(e.target.files ?? [])])} /></label>
         {files.length > 0 && <div className="chips" style={{ justifyContent: "center", marginTop: 14 }}>{files.map((f, i) => <span key={i} className="chip">{f.name}<button aria-label={`tirar ${f.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}>×</button></span>)}</div>}
       </div>
       <div className="card field-row">
@@ -886,7 +906,7 @@ function Importar({ d, mudou }: { d: Detalhe; mudou: () => void }) {
       <div className="small muted">Telefone e e-mail são mascarados ao gravar. Reimportar o mesmo arquivo atualiza, não duplica. Cada importação refaz versões, taxas, métricas e aprendizados da vertical.</div>
       {err && <ErrorBox e={err} />}
       {res && <div className="notice ok" role="status"><div>
-        <strong>{res.conversas_novas} conversas novas</strong>, {res.conversas_atualizadas} atualizadas, {res.leituras_planilha} leituras de planilha · {res.versoes} versões de mensagem · {res.dias} dias · {res.aprendizados} aprendizados novos.
+        <strong>{res.conversas_novas} conversas novas</strong>, {res.conversas_atualizadas} atualizadas, {res.leituras_planilha} leituras de planilha · {res.variantes_placar ? `${res.variantes_placar} variantes do placar A/B · ` : ""}{res.versoes} versões de mensagem · {res.dias} dias · {res.aprendizados} aprendizados novos.
         {res.avisos?.length > 0 && <ul>{res.avisos.map((a: string, i: number) => <li key={i}>{a}</li>)}</ul>}</div></div>}
       {d.importacoes.length > 0 && <div className="tablewrap"><table>
         <thead><tr><th>Quando</th><th>Arquivos</th><th>Resultado</th><th>Por</th></tr></thead>
