@@ -1531,3 +1531,16 @@ def test_reunioes_padrao_no_boot_nao_sobrescreve(db_factory=None):
         wss = list(db.scalars(select(Workspace)))
         assert str(a_partir(db, wss[0])) == "2027-02-01"
         assert all(str(a_partir(db, w)) == "2027-01-04" for w in wss[1:]) and wss[0].slug not in feitos
+
+
+def test_motor_binary_sem_stream_como_conector():
+    from types import SimpleNamespace as NS
+    from bx import ia_geral as ia
+    def _req(metodo, caminho, json):
+        assert json["stream"] is False
+        return {"choices": [{"message": {"content": "<think>x</think>Saldo: US$ 99,85."}}]}
+    m = ia.BinaryMotor(NS(base_url="https://plat/v1", key="k", _req=_req, http=None), "qwen3.6-binary-35b-a3b")
+    m.usar_stream = False
+    ev = []
+    r = ia._chamar(m, dict(system="s", messages=[{"role": "user", "content": "saldo?"}], max_tokens=100), ev.append)
+    assert "".join(e["d"] for e in ev if e["t"] == "texto").strip() == "Saldo: US$ 99,85." and r.stop_reason == "end_turn"

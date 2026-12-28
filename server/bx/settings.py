@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     ia_geral_motor: str = "binary"
     ia_geral_binary_modelo: str = "qwen3.6-binary-35b-a3b"
     ia_geral_binary_workspaces: str = "binary"
+    ia_geral_binary_stream: bool = False   # False = uma chamada só, como o conector da Binary (mais estável)
     # Screening dos canais (só leitura): roda sozinho depois do boot e a cada 24 h.
     screening_auto: bool = True
     screening_workspace: str = "binary"

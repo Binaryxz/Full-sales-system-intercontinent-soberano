@@ -179,6 +179,7 @@ class BinaryMotor:
     def __init__(self, plat, modelo: str):
         self.plat, self.modelo = plat, modelo
         self.beta = SimpleNamespace(messages=SimpleNamespace(create=self.create, stream=self.stream))
+        self.usar_stream = True
 
     @staticmethod
     def _txt(conteudo) -> str:
@@ -252,6 +253,12 @@ class BinaryMotor:
                 return False
 
             def __iter__(self):
+                if not motor.usar_stream:      # mesmo caminho do conector da Binary: uma chamada, resposta inteira
+                    self.final = motor.create(system=system, messages=messages, max_tokens=max_tokens)
+                    txt = "".join(getattr(b, "text", "") for b in self.final.content if getattr(b, "type", "") == "text").strip()
+                    if txt:
+                        yield SimpleNamespace(type="text", text=txt, replayed=False)
+                    return
                 corpo = motor._corpo(system, messages, max_tokens) | {"stream": True}
                 url = f"{motor.plat.base_url}/chat/completions"
                 hdr = {"Authorization": f"Bearer {motor.plat.key}", "x-api-key": motor.plat.key}
@@ -293,6 +300,8 @@ class BinaryMotor:
                             enviado = len(visivel)
 
             def get_final_message(self):
+                if getattr(self, "final", None) is not None:
+                    return self.final
                 if getattr(self, "falhou", False) or not self.bruto.strip():   # stream caiu ou veio vazio: refaz sem stream
                     return motor.create(system=system, messages=messages, max_tokens=max_tokens)
                 return motor._resposta(self.bruto)
@@ -318,7 +327,9 @@ def _client(ws: Workspace | None = None):
         plat = BinaryPlat.do_ambiente()
         if plat is None:
             raise IAIndisponivel("chave da Binary plat não está no cofre (Integrações > Cofre do servidor)")
-        return BinaryMotor(plat, get_settings().ia_geral_binary_modelo)
+        m = BinaryMotor(plat, get_settings().ia_geral_binary_modelo)
+        m.usar_stream = get_settings().ia_geral_binary_stream
+        return m
     chave = cofre.get("anthropic_key")
     if not chave:
         raise IAIndisponivel("chave da Anthropic não está no cofre (Integrações > Cofre do servidor)")

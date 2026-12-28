@@ -44,7 +44,7 @@ class BinaryPlat:
             return None
         url = cofre.get("binary_plat_url") or s.binary_plat_url
         return cls(url.rstrip("/"), key, s.binary_plat_model,
-                   http or httpx.Client(timeout=120, verify=os.environ.get("SSL_CERT_FILE") or True))
+                   http or httpx.Client(timeout=300, verify=os.environ.get("SSL_CERT_FILE") or True))
 
     def _req(self, method: str, path: str, **kw) -> dict:
         r = self.http.request(method, f"{self.base_url}{path}", headers={"Authorization": f"Bearer {self.key}", "x-api-key": self.key}, **kw)
