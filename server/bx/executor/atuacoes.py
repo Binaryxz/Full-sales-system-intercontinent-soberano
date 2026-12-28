@@ -51,11 +51,11 @@ ATUACOES: list[dict] = [
     # ================================================================ BINARY
     {
         "id": "binary_sdr_whatsapp", "workspace": "binary", "nome": "SDR WhatsApp Binary BR (Aline)", "fuso": SP,
-        "repos": ["agent_monitor"], "rotinas": ["binary_manha_wati", "binary_respostas_2h", "binary_antigolpe"],
+        "repos": ["agent_monitor"], "rotinas": ["binary_manha_sdr", "binary_respostas_2h", "binary_antigolpe"],
         "escopo_scanner": {"contas": [2], "canais": ["Whatsapp", "Api"]},
-        "ferramentas": ["Wati API (disparo utility, cota mensal)", "Chatwoot conta 2 (caixas 59, 58, 66, 107, 105)",
+        "ferramentas": ["WhatsApp Cloud API da Meta (templates utility, via Chatwoot)", "Chatwoot conta 2 (caixas 59, 58, 66, 107, 105)",
                         "Binary plat (rascunho e análise; antes Claude)", "SMTP (relatório)"],
-        "credenciais": [{"nome": "WATI_API_TOKEN", "onde": "legado"}, {"nome": "WATI_TENANT_ID", "onde": "legado"},
+        "credenciais": [{"nome": "META_WHATSAPP_TOKEN", "onde": "legado"},
                         {"nome": "CHATWOOT_API_TOKEN", "onde": "legado"}, CHATWOOT_PLAT, BINARY_PLAT,
                         {"nome": "SMTP_PASSWORD", "onde": "legado"}],
         "tetos": {"rascunhar_respostas": 200, "verificar_legado": 400},
@@ -206,8 +206,8 @@ ATUACOES: list[dict] = [
         "id": "core_outbound", "workspace": "core", "nome": "Core · outbound WhatsApp para escritórios", "fuso": SP,
         "repos": ["agent_monitor_core"], "rotinas": ["core_disparo_manha", "core_respostas_hora", "core_experimentos"],
         "escopo_scanner": {"contas": [9], "canais": ["Whatsapp"]},
-        "ferramentas": ["WhatsApp Cloud (caixa 112)", "Wati (legado)", "Chatwoot conta 9", "Meta (templates)", "Binary plat"],
-        "credenciais": [{"nome": n, "onde": "legado"} for n in ("WATI_TOKEN", "CHATWOOT_API_TOKEN", "CORE_TIER")] + [CHATWOOT_PLAT, BINARY_PLAT],
+        "ferramentas": ["WhatsApp Cloud (caixa 112)", "Chatwoot conta 9", "Meta (templates)", "Binary plat"],
+        "credenciais": [{"nome": n, "onde": "legado"} for n in ("META_WHATSAPP_TOKEN", "CHATWOOT_API_TOKEN", "CORE_TIER")] + [CHATWOOT_PLAT, BINARY_PLAT],
         "tetos": {"rascunhar_respostas": 300, "verificar_legado": 700},
         "tarefas": [
             _t("medir", "medir_metas", horarios=["09:30"]),

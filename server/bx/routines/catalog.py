@@ -101,15 +101,15 @@ ROTINAS: list[dict] = [
     },
     # ------------------------------------------------------------------ BINARY BR
     {
-        "id": "binary_manha_wati", "workspace": "binary", "agente": "Binary BR · SDR Wati (meta 3 agendamentos/dia)",
+        "id": "binary_manha_sdr", "workspace": "binary", "agente": "Binary BR · SDR WhatsApp (meta 3 agendamentos/dia)",
         "origem": "agent_monitor: operacao/PLAYBOOK.md, operacao/APRENDIZADOS.md, operacao/CLAUDE.md, scripts/*",
-        "canal": "Wati (número BR) + Chatwoot conta 2 (caixas 59 new, 58 newsales, 66 NovoSales, 107 NewSales3, 105 Aline)",
+        "canal": "WhatsApp Cloud (Meta) via Chatwoot conta 2 (caixas 59 new, 58 newsales, 66 NovoSales, 107 NewSales3, 105 Aline). Wati desativado em dez/2026: passos e números abaixo com Wati são histórico.",
         "quando": "Dias úteis 9h37 (rodada da manhã); sem disparo em feriado.",
         "passos": [
             "Medir entrega do disparo de ontem (amostra de 60 por broadcast); FAILED > 20% → sem leads novos hoje.",
-            "Sincronizar Wati (`sync_wati_recent.py`) e caixa new.",
+            "Sincronizar a caixa new e as caixas de disparo no Chatwoot (antes: `sync_wati_recent.py`).",
             "Responder tudo que chegou (roteiro da Aline).",
-            "Follow-up Wati: quem recebeu `disparo_utility23` há 2+ dias, leu e não respondeu → `utility_2_both_2` "
+            "Follow-up: quem recebeu `disparo_utility23` há 2+ dias, leu e não respondeu → `utility_2_both_2` "
             "com o E1 da Aline. `fup_1` (marketing) proibido.",
             "Follow-up caixa new (`fup_scan_new.py`): só com OK do closer (check-box), 1 a cada 7 dias.",
             "Disparo novo (A/B só utility): `ab.py avaliar` → montar ~400 → `enviar2.py` em lotes de 50 → registrar.",
@@ -117,7 +117,7 @@ ROTINAS: list[dict] = [
         ],
         "travas": ["HTTP 429 = cota do mês esgotada (volta dia 1º).", "`success:false` = sem crédito: parar e avisar.",
                    "Nunca repetir telefone+modelo (`envios.jsonl`).", "Entrega caindo (FAILED/restricted) → parar."],
-        "metricas": ["placar_wati.jsonl (lead escolheu horário)", "resposta humana em 3 dias", "undeliverable"],
+        "metricas": ["placar (lead escolheu horário)", "resposta humana em 3 dias", "undeliverable"],
         "regras_dono": [
             "Roteiro da Aline na ordem: E1 solução → E2 confirmação + E3 prazo → E4 preço (Fintech OS a partir de "
             "R$ 30 mil; gateway R$ 17 mil; Tech Ops R$ 6 mil / R$ 14 mil) + E5 dois horários → E6 avisar o closer.",
@@ -139,12 +139,12 @@ ROTINAS: list[dict] = [
     {
         "id": "binary_respostas_2h", "workspace": "binary", "agente": "Binary BR · rodadas de resposta",
         "origem": "agent_monitor: operacao/PLAYBOOK.md, scripts/rodada.py, rodada_cw.py, resp_chatwoot.py",
-        "canal": "Wati + Chatwoot (66, 107, 58)", "quando": "Dias úteis, de hora em hora 9h–18h (CLAUDE.md) / a cada 2 h (PLAYBOOK).",
+        "canal": "Chatwoot (66, 107, 58); Wati desativado", "quando": "Dias úteis, de hora em hora 9h–18h (CLAUDE.md) / a cada 2 h (PLAYBOOK).",
         "passos": ["`rodada.py` e `rodada_cw.py`", "Responder pelo roteiro (uma etapa por mensagem)",
                    "Lead escolheu horário → placar + aviso ao closer", "Recusa → agradecer uma vez e marcar."],
         "travas": ["Aline escreveu nos últimos 5 dias → não entrar.", "Etiquetas perdido*/cliente/fup_desligado → não enviar.",
                    "Fora da janela de 24 h só modelo (NovoSales: service_status_update; NewSales3: nenhum utility)."],
-        "metricas": ["leads esperando 20+ min"], "regras_dono": ["Só o Wati conta no placar."],
+        "metricas": ["leads esperando 20+ min"], "regras_dono": ["Só o canal de disparo conta no placar (era o Wati até dez/2026)."],
         "funcionou": ["Responder rápido."], "falhou": ["Responder por cima da Aline; pular etapas para agendar mais rápido."],
         "plataforma": {"estado": "so_leitura", "onde": "Scanner (pendências por caixa e histórico)."},
     },
@@ -315,7 +315,7 @@ REQUISITOS: list[dict] = [
      "evidencia": "Argon2, cookie HttpOnly, CSRF, 7 papéis, 404 entre workspaces, 4 migrações."},
     {"area": "Fase 1", "item": "Ingestão Chatwoot/Wati em homologação", "estado": "parcial",
      "evidencia": "Scanner somente leitura das 5 contas do Chatwoot (conversas, e-mail, disparos, ligação, Meta); "
-                  "ingestão canônica contínua ainda não. Wati: sem credencial nesta sessão."},
+                  "ingestão canônica contínua ainda não. Wati desativado (dez/2026): fora do escopo."},
     {"area": "Fase 1", "item": "Visão executiva e conta 360", "estado": "parcial",
      "evidencia": "Visão geral e Contas existem; pipeline/propostas/receita dependem do Twenty (não conectado)."},
     {"area": "Fase 2", "item": "Consentimento, supressão, outbox, idempotência, aprovações", "estado": "parcial",

@@ -28,7 +28,8 @@ NOTES = {("retail", "br"): "Priorizar parceiros/agências antes de escalar outbo
          ("retail", "de"): "Priorizar parceiros/agências antes de escalar outbound.",
          ("agro", "gb"): "CPR e tokenização não são mensagem de abertura padrão na Europa.",
          ("agro", "de"): "CPR e tokenização não são mensagem de abertura padrão na Europa."}
-INTEGRATIONS = ["chatwoot", "wati", "meta_whatsapp", "twenty", "instagram", "elevenlabs", "email", "anthropic", "polimata", "radar_ai", "social", "prospect", "scanner", "executor"]
+RETIRED = ["wati"]
+INTEGRATIONS = ["chatwoot", "meta_whatsapp", "twenty", "instagram", "elevenlabs", "email", "anthropic", "polimata", "radar_ai", "social", "prospect", "scanner", "executor", "verticais"]
 
 
 def _ws(db: Db, slug: str, name: str, demo: bool = False) -> Workspace:
@@ -69,6 +70,10 @@ def _portfolio(db: Db, ws: Workspace, products, markets, states=None, notes=None
         if not db.scalar(select(IntegrationSetting).where(IntegrationSetting.workspace_id == ws.id,
                                                          IntegrationSetting.integration == integ)):
             db.add(IntegrationSetting(workspace_id=ws.id, integration=integ, mode="off"))
+    for velho in RETIRED:  # integrações desligadas de vez (Wati, dez/2026): some da lista e de qualquer modo
+        row = db.scalar(select(IntegrationSetting).where(IntegrationSetting.workspace_id == ws.id, IntegrationSetting.integration == velho))
+        if row is not None:
+            db.delete(row)
 
 
 def load_catalog(db: Db, workspaces: dict[str, Workspace]) -> int:
@@ -102,6 +107,8 @@ def seed(db: Db) -> dict[str, Workspace]:
     radar = seed_radar(db, binary)  # radar só no workspace Binary; a Core não recebe inteligência da Binary
     from bx.executor.service import semear
     executor = {"binary": semear(db, binary), "core": semear(db, core)}  # metas, plano v1 e aprendizados dos repositórios
+    from bx.verticais.service import semear as semear_verticais
+    executor["verticais"] = {"binary": semear_verticais(db, binary), "core": semear_verticais(db, core)}
     audit(db, "system", "seed", detail={"catalog_items_new": n, "radar": radar, "executor": executor})
     return {"binary": binary, "core": core}
 

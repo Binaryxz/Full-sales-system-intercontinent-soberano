@@ -1,4 +1,4 @@
-"""Ingestão read-only de conversas (Chatwoot e Wati) para o modelo canônico.
+"""Ingestão read-only de conversas (Chatwoot; o Wati foi desativado em dez/2026) para o modelo canônico.
 
 Idempotente: pessoa e conversa são resolvidas por `IdentityMapping` (sistema + ID externo) e a
 mensagem tem chave única (workspace, sistema, ID externo). Rodar duas vezes não duplica nada.
@@ -134,29 +134,3 @@ def _cw_channel(c: dict) -> str:
             return name
     return "whatsapp"
 
-
-def ingest_wati(db: Db, ws: Workspace, contacts: Iterable[dict], messages_by_wa_id: dict[str, list[dict]]) -> IngestReport:
-    rep = IngestReport()
-    for ct in contacts:
-        wa = str(ct.get("wAid") or ct.get("wa_id") or ct.get("phone") or "")
-        phone = normalize_phone("+" + wa.lstrip("+")) if wa else None
-        if not phone:
-            rep.skipped.append("contato sem telefone")
-            continue
-        person = _person(db, ws, "wati", wa, ct.get("fullName") or ct.get("name"), phone, None, None, rep)
-        cid = _mapped(db, ws, "wati", "conversation", wa)
-        conv = db.get(Conversation, cid) if cid else None
-        if conv is None:
-            conv = Conversation(workspace_id=ws.id, person_id=person.id, channel="whatsapp", system="wati")
-            db.add(conv)
-            db.flush()
-            _map(db, ws, "wati", "conversation", wa, conv.id)
-            rep.conversations_new += 1
-        for m in messages_by_wa_id.get(wa, []):
-            if m.get("eventType") not in ("message", "broadcastMessage"):
-                continue
-            out = bool(m.get("owner")) or m.get("eventType") == "broadcastMessage"
-            author = ("human" if m.get("operatorName") else "bot") if out else "contact"
-            _add_message(db, ws, conv, "wati", str(m["id"]), "out" if out else "in", author, m.get("text"),
-                         _ts(m["created"]), m.get("statusString"), rep)
-    return rep

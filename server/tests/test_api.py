@@ -646,7 +646,7 @@ def test_scanner_import_isolation_and_live_gate(app_client):
     assert d.get("/api/w/binary/scanner").json()["snapshot"]["generated_at"].startswith("2026-12-28")
     rot = d.get("/api/w/binary/rotinas").json()
     ids = {r["id"] for r in rot["rotinas"]}
-    assert "binary_manha_wati" in ids and "core_disparo_manha" not in ids and rot["requisitos"]
+    assert "binary_manha_sdr" in ids and "core_disparo_manha" not in ids and rot["requisitos"]
     assert "core_disparo_manha" in {r["id"] for r in login(app_client, "core2@corebr.io").get("/api/w/core/rotinas").json()["rotinas"]}
 
 
@@ -787,3 +787,156 @@ def test_executor_metas_planos_outbox_tokens_e_analise(app_client):
     assert k.get("/api/w/binary/executor/outbox").status_code == 404
     log = {e["action"] for e in login(app_client, "diretor@binaryxz.com").get("/api/w/binary/audit").json()["items"]}
     assert {"executor.plano_proposto", "executor.plano_aprovado", "executor.token_criado", "executor.outbox_aprovado", "executor.meta"} <= log
+
+
+class FakeOrq:
+    """Binary plat falsa para a orquestradora: devolve JSON com ações (uma inválida de propósito)."""
+    model = "fake"
+
+    def __init__(self):
+        self.chamadas, self.prompts = [], []
+
+    def chat(self, system, user, max_tokens=900, model=None):
+        self.chamadas.append((system, user))
+        return "```json\n" + _json_dump({"resposta": "A abertura v1 responde 40%; subo a meta e registro o aprendizado.", "acoes": [
+            {"tipo": "meta", "metrica": "reunioes", "alvo": 5, "direcao": "min", "periodo": "dia", "motivo": "histórico"},
+            {"tipo": "aprendizado", "tipo_aprendizado": "funcionou", "texto": "Abertura curta com produto e tempo converte mais"},
+            {"tipo": "mensagem_teste", "etapa": "abertura", "texto": "Vimos seu interesse no Fintech OS"},
+            {"tipo": "ia_prompt", "papel": "sdr", "prompt": "Você é o SDR do Fintech OS. Use a abertura v1 e ofereça dois horários.", "motivo": "teste"},
+            {"tipo": "plano", "atuacao": "binary_sdr_whatsapp", "tarefas": [{"id": "x", "tipo": "rascunhar_respostas", "quantidade": 9999,
+                                                                            "agenda": {"dias": "1-5", "horarios": ["09:00"]}}]},
+            {"tipo": "radar_adicionar", "nome": "Concorrente Teste", "site": "https://exemplo.com"},
+        ]}) + "\n```"
+
+    def salvar_prompt(self, nome, conteudo, descricao="", colecoes=None, pid=None):
+        self.prompts.append((nome, pid))
+        return pid or "prompt-1"
+
+
+def _json_dump(d):
+    import json as _j
+    return _j.dumps(d, ensure_ascii=False)
+
+
+def test_verticais_importacao_versoes_metas_orquestracao_e_instrucoes(app_client):
+    import io
+    import zipfile
+    import bx.api.ai as AI
+    import bx.api.verticais as VA
+    from bx.db.session import factory
+    from bx.executor.service import tick
+    d = login(app_client, "diretor@binaryxz.com")
+    L = d.get("/api/w/binary/verticais").json()
+    codes = [v["code"] for v in L["verticais"]]
+    assert codes[:4] == ["fintech", "agro", "retail", "ai"] and "core" not in codes
+    det = d.get("/api/w/binary/verticais/fintech").json()
+    assert det["vertical"]["produto"]["nome"] == "Binary Fintech OS" and det["ias"]["sdr"][0]["versao"] == 1
+    assert det["rotina"]["versao"] == 1 and "binary_sdr_whatsapp" in det["planos"]
+    assert any(i["texto"].startswith("Não existe mais Wati") for i in det["instrucoes"])
+    assert {m["metrica"] for m in det["metas"]} >= {"reunioes", "taxa_resposta"}
+    # Core não enxerga verticais da Binary e vice-versa
+    login(app_client, "core2@corebr.io")
+    assert [v["code"] for v in app_client.get("/api/w/core/verticais").json()["verticais"]] == ["core"]
+    assert app_client.get("/api/w/core/verticais/fintech").status_code == 404
+    d = login(app_client, "diretor@binaryxz.com")
+    # importação: 25 conversas com a abertura A (respondem 10), 25 com a B (respondem 2), uma com SAIR
+    arquivos = {}
+    for i in range(50):
+        ab = "Olá {n}, aqui é a Aline da Binary XZ. Posso te mostrar o Fintech OS em 15 min?" if i < 25 else "Oi {n}! Temos uma solução incrível para você."
+        linhas = [f"0{1 + i % 9}/12/2026 09:3{i % 10} - Binary XZ: " + ab.format(n=f"Pessoa{i}")]
+        if (i < 25 and i % 5 < 2) or i in (25, 26):
+            linhas.append(f"0{1 + i % 9}/12/2026 10:00 - Pessoa{i}: " + ("pode sim, vamos agendar" if i != 26 else "sair"))
+        if i == 0:
+            linhas.append("01/12/2026 10:05 - Binary XZ: Reunião marcada amanhã 10h meet.google.com/x")
+        arquivos[f"Conversa do WhatsApp com Pessoa{i}.txt"] = "\n".join(linhas) + "\n"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for n, t in arquivos.items():
+            z.writestr(n, t)
+    r = d.post("/api/w/binary/verticais/fintech/importar", files=[("arquivos", ("historico.zip", buf.getvalue(), "application/zip")),
+                                                                    ("arquivos", ("placar.csv", b"data,disparos,reunioes\n2026-12-01,400,3\n", "text/csv"))],
+               data={"meus_nomes": "Binary XZ"}, headers=H)
+    assert r.status_code == 200, r.text
+    imp_ = r.json()
+    assert imp_["conversas_novas"] == 50 and imp_["versoes"] == 2 and imp_["leituras_planilha"] == 2
+    # reimportar o mesmo arquivo não duplica
+    r2 = d.post("/api/w/binary/verticais/fintech/importar", files=[("arquivos", ("historico.zip", buf.getvalue(), "application/zip"))],
+                data={"meus_nomes": "Binary XZ"}, headers=H).json()
+    assert r2["conversas_novas"] == 0 and r2["conversas_atualizadas"] == 50
+    vers = d.get("/api/w/binary/verticais/fintech/versoes").json()["etapas"]["abertura"]
+    assert [(x["versao"], x["enviadas"], x["respostas"]) for x in vers] == [(1, 25, 10), (2, 25, 2)]
+    assert vers[0]["taxa_resposta"] == 0.4 and vers[1]["delta_resposta"] == -0.32 and vers[1]["optout"] == 1
+    apr = d.get("/api/w/binary/verticais/fintech/aprendizados").json()["itens"]
+    venc = next(l for l in apr if l["tipo"] == "mensagem_vencedora")
+    assert venc["evidencia"]["versao"] == 1 and venc["evidencia"]["taxa_resposta"] == 0.4
+    assert any(l["tipo"] == "mensagem_fraca" and l["evidencia"]["versao"] == 2 for l in apr)
+    met = d.get("/api/w/binary/verticais/fintech").json()["metricas"]
+    assert met["historico"]["conversas"] == 50
+    # chats importados, com telefone mascarado e abertura ligada à versão
+    cv = d.get("/api/w/binary/verticais/fintech/conversas?fonte=importadas&resultado=converteu").json()
+    assert cv["total"] == 1
+    um = d.get(f"/api/w/binary/verticais/fintech/conversas/importada/{cv['itens'][0]['id']}").json()
+    assert um["converteu"] and um["abertura"]["versao"] == 1
+    # metas configuráveis por vertical
+    assert d.post("/api/w/binary/verticais/fintech/metas", json={"metrica": "conversoes", "alvo": 2, "periodo": "semana"}, headers=H).status_code == 200
+    assert login(app_client, "leitor@binaryxz.com").post("/api/w/binary/verticais/fintech/metas", json={"metrica": "x_y", "alvo": 1}, headers=H).status_code == 403
+    d = login(app_client, "diretor@binaryxz.com")
+    # rotina reescrita vira versão; IA com prompt novo; Opus só no vídeo
+    assert d.put("/api/w/binary/verticais/fintech/rotina", json={"texto": "# Rotina nova\n- 9h abrir", "motivo": "teste"}, headers=H).json()["versao"] == 2
+    assert d.post("/api/w/binary/verticais/fintech/ias/sdr", json={"prompt": "Prompt novo do SDR com bastante texto", "motor": "opus"}, headers=H).status_code == 422
+    # orquestração: sem chave → 503; com plat falsa → ações validadas
+    VA._plat_factory = None
+    assert d.post("/api/w/binary/verticais/fintech/orquestrar", json={"prompt": "o que melhorar?"}, headers=H).status_code == 503
+    fp = FakeOrq()
+    VA._plat_factory = lambda: fp
+    try:
+        o = d.post("/api/w/binary/verticais/fintech/orquestrar", json={"prompt": "o que melhorar?"}, headers=H).json()
+        assert "40%" in o["resposta"] and len(o["acoes"]) == 6
+        val = {a["tipo"]: a for a in o["acoes"]}
+        assert val["meta"]["valido"] and val["aprendizado"]["valido"] and val["ia_prompt"]["valido"]
+        assert not val["mensagem_teste"]["valido"] and not val["plano"]["valido"]   # texto proibido; acima do teto
+        assert "+55" not in fp.chamadas[0][1] and "LEITURA DA VERTICAL" in fp.chamadas[0][1]
+        # analista não aplica; diretor aplica só as válidas
+        res = d.post(f"/api/w/binary/verticais/fintech/orquestracoes/{o['id']}/aplicar", json={}, headers=H).json()
+        ok = {o["acoes"][x["indice"]]["tipo"]: x["ok"] for x in res["resultados"]}
+        assert ok == {"meta": True, "aprendizado": True, "mensagem_teste": False, "ia_prompt": True, "plano": False, "radar_adicionar": True}
+        det = d.get("/api/w/binary/verticais/fintech").json()
+        assert next(m for m in det["metas"] if m["metrica"] == "reunioes")["alvo"] == 5 and det["ias"]["sdr"][0]["versao"] == 2
+        assert any(x["nome"] == "Concorrente Teste" for x in d.get("/api/w/binary/verticais/fintech/radar").json()["itens"])
+        # publicar o prompt na Binary plat
+        assert d.post("/api/w/binary/verticais/fintech/ias/sdr/publicar", headers=H).json()["prompt_id"] == "prompt-1"
+        # instrução registrada pela sessão Opus (token de agente) e processada pelo heartbeat com o executor ligado
+        tk = d.post("/api/w/binary/executor/tokens", json={"nome": "opus-instr", "perms": ["executor.read", "executor.propose"]}, headers=H).json()
+        A = {"Authorization": f"Bearer {tk['token']}"}
+        app_client.cookies.clear()
+        assert app_client.get("/api/w/binary/verticais/fintech/contexto", headers=A).json()["vertical"]["code"] == "fintech"
+        i = app_client.post("/api/w/binary/instrucoes", json={"texto": "Priorize a abertura v1 no Fintech", "vertical": "fintech"}, headers=A).json()
+        assert i["origem"] == "opus" and i["status"] == "pendente"
+        assert app_client.post("/api/w/binary/verticais/fintech/orquestrar", json={"prompt": "o que fazer?", "alvo": "polimata"}, headers=A).status_code == 403
+        d = login(app_client, "diretor@binaryxz.com")
+        d.patch("/api/w/binary/integrations/executor", json={"mode": "on", "reason": "teste"}, headers=H)
+        d.put("/api/w/binary/executor/config", json={"autonomia_claude": "aplicar"}, headers=H)
+        from datetime import datetime, timezone
+        with factory()() as db:
+            tick(db, datetime(2027, 1, 2, 3, 0, tzinfo=timezone.utc), plat_factory=lambda: fp)   # sábado de madrugada: só instruções
+        ins = {x["id"]: x for x in d.get("/api/w/binary/instrucoes").json()["itens"]}
+        assert ins[i["id"]]["status"] == "processada" and ins[i["id"]]["orquestracao_id"]
+        o2 = next(x for x in d.get("/api/w/binary/verticais/fintech").json()["orquestracoes"] if x["id"] == ins[i["id"]]["orquestracao_id"])
+        aplicadas = {a["tipo"] for a in o2["acoes"] if a.get("aplicada")}
+        assert aplicadas == {"aprendizado", "ia_prompt"}   # baixo risco entra sozinho; meta e radar esperam o dono
+        # treino na Forja pelo Polímata (modo dry_run → simulado)
+        class FakePoli:
+            def call(self, tool, args):
+                return "ok"
+        AI._client_factory = lambda: FakePoli()
+        d.patch("/api/w/binary/integrations/polimata", json={"mode": "dry_run", "reason": "teste"}, headers=H)
+        t = d.post("/api/w/binary/verticais/fintech/ias/sdr/treinar", headers=H).json()
+        assert t["simulado"] is True and t["treino"].startswith("bx-binary-fintech-sdr-v")
+    finally:
+        VA._plat_factory = None
+        AI._client_factory = None
+        d.patch("/api/w/binary/integrations/executor", json={"mode": "off", "reason": "fim"}, headers=H)
+        d.put("/api/w/binary/executor/config", json={"autonomia_claude": "propor"}, headers=H)
+    # logs da vertical
+    lg = d.get("/api/w/binary/verticais/fintech/logs").json()
+    assert any(e["acao"] == "vertical.importacao" for e in lg["eventos"])

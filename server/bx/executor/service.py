@@ -440,9 +440,11 @@ def _rascunhar(c: Ctx) -> tuple[str, dict]:
         return "falhou", {"erro": "BX_BINARY_PLAT_KEY ausente", "candidatas": len(cands)}
     regras = _texto_aprendizados(c)
     rag_id = config(c.db, c.ws).get("rag", {}).get(c.a["id"])
-    system = (f"Você escreve a PRÓXIMA mensagem do time comercial ({c.a['nome']}). Siga as regras do dono e os aprendizados "
-              "abaixo. Nunca diga que a pessoa pediu, se cadastrou ou demonstrou interesse. Uma mensagem curta, uma etapa "
-              "por vez, no idioma da conversa. Se a pessoa pediu para sair, responda apenas: NAO_ENVIAR.\n\n" + regras[:12000])
+    from bx.verticais.service import prompt_do_sdr  # o prompt do SDR da vertical (editável na tela) manda
+    base = prompt_do_sdr(c.db, c.ws, c.a["id"]) or f"Você escreve a PRÓXIMA mensagem do time comercial ({c.a['nome']})."
+    system = (base + "\nSiga as regras do dono e os aprendizados abaixo. Nunca diga que a pessoa pediu, se cadastrou ou "
+              "demonstrou interesse. Uma mensagem curta, uma etapa por vez, no idioma da conversa. Se a pessoa pediu para "
+              "sair, responda apenas: NAO_ENVIAR.\n\n" + regras[:12000])
     feitos, erros, bloqueados = 0, 0, 0
     for cv in cands:
         hist = "\n".join(f"{'NÓS' if m['de'] == 'nos' else 'CONTATO'}: {m.get('texto', '')}" for m in (cv.get("historico") or [])[-12:])
@@ -608,6 +610,18 @@ def tick(db: Db, agora: datetime | None = None, plat_factory=None) -> dict:
                     plat = plat_factory()
                 if executar_tarefa(db, ws, a, p, t, slot, m, plat, agora):
                     feitas += 1
+        if modo(db, ws) == "on" and plat_factory:  # instruções do dono (sessão Opus) viram mudanças
+            from bx.verticais import orquestrador as orq
+            for i in orq.pendentes(db, ws):
+                plat = plat or plat_factory()
+                if plat is None:
+                    break
+                try:
+                    with db.begin_nested():
+                        orq.processar_instrucao(db, ws, i, plat)
+                except Exception as e:  # uma instrução ruim não para o heartbeat
+                    i.status = "falhou"  # não repete a cada batida; o dono reprocessa na tela
+                    audit(db, "heartbeat", "vertical.instrucao_falhou", workspace_id=ws.id, target=str(i.id), detail={"erro": str(e)[:300]})
         db.commit()
     return {"tarefas": feitas, "em": agora.isoformat()}
 

@@ -60,27 +60,36 @@ class ToolCall(BaseModel):
 
 @router.post("/w/{ws_slug}/ai/tools/{tool}")
 def call_tool(tool: str, body: ToolCall, sc: Scope = Depends(scoped("read"))) -> dict:
-    integ = _integration(sc)
-    g = guard(tool, mode=integ.mode if integ else "off", role=sc.role, killed=_killed(sc), workspace_slug=sc.ws.slug,
+    return executar(sc.db, sc.ws, sc.role, sc.user.email, tool, body.arguments, body.reason)
+
+
+def executar(db, ws, role: str | None, actor: str, tool: str, arguments: dict, reason: str | None) -> dict:
+    """Chama uma ferramenta do Polímata passando pela guarda (modo, kill switch, papel, isolamento Core)."""
+    integ = db.scalar(select(IntegrationSetting).where(IntegrationSetting.workspace_id == ws.id,
+                                                       IntegrationSetting.integration == "polimata"))
+    killed = db.scalar(select(KillSwitchRow.id).where(
+        KillSwitchRow.workspace_id == ws.id, KillSwitchRow.released_at.is_(None),
+        (KillSwitchRow.scope == "workspace") | ((KillSwitchRow.scope == "integration") & (KillSwitchRow.value == "polimata")))) is not None
+    g = guard(tool, mode=integ.mode if integ else "off", role=role, killed=killed, workspace_slug=ws.slug,
               core_training_authorized=bool(integ and integ.config.get("core_training_authorized")), can=can)
-    detail = {"tool": tool, "args_keys": sorted(body.arguments), "reason": body.reason, "guard": g.reason}
-    if tool in READ_TOOLS and not can(sc.role, "ai.read"):
+    detail = {"tool": tool, "args_keys": sorted(arguments), "reason": reason, "guard": g.reason}
+    if tool in READ_TOOLS and not can(role, "ai.read"):
         raise HTTPException(403, "papel sem permissão ai.read")
     if not g.allowed:
-        audit(sc.db, sc.user.email, "ai.denied", workspace_id=sc.ws.id, target=tool, detail=detail)
-        sc.db.commit()
+        audit(db, actor, "ai.denied", workspace_id=ws.id, target=tool, detail=detail)
+        db.commit()
         raise HTTPException(403 if "papel" in g.reason else 409, g.reason)
     if g.simulate:
-        audit(sc.db, sc.user.email, "ai.simulated", workspace_id=sc.ws.id, target=tool, detail=detail)
-        return {"simulated": True, "tool": tool, "would_send": body.arguments, "guard": g.reason}
+        audit(db, actor, "ai.simulated", workspace_id=ws.id, target=tool, detail=detail)
+        return {"simulated": True, "tool": tool, "would_send": arguments, "guard": g.reason}
     try:
-        text = client().call(tool, body.arguments)
+        text = client().call(tool, arguments)
     except PolimataError as e:
-        audit(sc.db, sc.user.email, "ai.failed", workspace_id=sc.ws.id, target=tool, detail={**detail, "error": str(e)})
-        sc.db.commit()
+        audit(db, actor, "ai.failed", workspace_id=ws.id, target=tool, detail={**detail, "error": str(e)})
+        db.commit()
         raise HTTPException(502, str(e))
     if tool not in READ_TOOLS:
-        audit(sc.db, sc.user.email, "ai.called", workspace_id=sc.ws.id, target=tool, detail=detail)
+        audit(db, actor, "ai.called", workspace_id=ws.id, target=tool, detail=detail)
     return {"simulated": False, "tool": tool, "result": text}
 
 

@@ -68,10 +68,10 @@ def _snapshot(ctx) -> dict[str, float]:
 
 def _ingest(ctx, log):
     live = [i.integration for i in ctx["db"].scalars(select(IntegrationSetting).where(
-        IntegrationSetting.workspace_id == ctx["ws"].id, IntegrationSetting.integration.in_(["chatwoot", "wati"]),
+        IntegrationSetting.workspace_id == ctx["ws"].id, IntegrationSetting.integration.in_(["chatwoot"]),
         IntegrationSetting.mode != "off"))]
     if not live:
-        return Skip("Chatwoot e Wati em modo off (homologação ainda não configurada)")
+        return Skip("Chatwoot em modo off (homologação ainda não configurada)")
     return Skip(f"leitura ao vivo de {', '.join(live)} entra com o adaptador de homologação (fase 1b)")
 
 
@@ -175,7 +175,7 @@ def _scanner(ctx, log):
 
 
 DAILY_READ = PlayDefinition("rotina_diaria", [
-    Step("Ingestão Chatwoot/Wati", _ingest),
+    Step("Ingestão Chatwoot", _ingest),
     Step("Pendências de resposta", _pending),
     Step("Prontidão das frentes", _fronts),
     Step("Kill switches", _kills),

@@ -740,3 +740,159 @@ class ExecutorBeat(Base):
     ultimo: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     ticks: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     info: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
+
+
+# ------------------------------------------------------------------ verticais (cada uma no seu universo)
+class Vertical(Base):
+    """Uma vertical de negócio (Fintech OS, Agro OS…): produto, ICP, atuações do executor, caixas do Chatwoot,
+    recorte do radar e marcas de conteúdo. Métricas, metas e aprendizados usam a chave `vertical:<code>`."""
+    __tablename__ = "vertical"
+    __table_args__ = (UniqueConstraint("workspace_id", "code"),)
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    code: Mapped[str] = mapped_column(String(40), nullable=False)
+    nome: Mapped[str] = mapped_column(String(120), nullable=False)
+    cor: Mapped[str] = mapped_column(String(20), nullable=False, default="mint")
+    ordem: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    ativo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    produto: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
+    icp: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
+    atuacoes: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+    chatwoot: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)   # {conta, caixas[], etiquetas[]}
+    radar_produto: Mapped[str | None] = mapped_column(String(40))
+    marcas: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+    updated_by: Mapped[str] = mapped_column(String(254), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+    created_at: Mapped[datetime] = _created()
+
+
+class VerticalRoutine(Base):
+    """Rotina escrita (texto livre, versionado). Cada edição é uma versão nova; a anterior fica no histórico."""
+    __tablename__ = "vertical_routine"
+    __table_args__ = (UniqueConstraint("workspace_id", "vertical", "versao"),)
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    vertical: Mapped[str] = mapped_column(String(40), nullable=False)
+    versao: Mapped[int] = mapped_column(Integer, nullable=False)
+    texto: Mapped[str] = mapped_column(Text, nullable=False)
+    autor: Mapped[str] = mapped_column(String(254), nullable=False)
+    motivo: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+
+
+class MessageVersion(Base):
+    """Uma versão de mensagem (abertura, follow-up…): o texto normalizado é a chave; `versao` segue a ordem de 1º uso."""
+    __tablename__ = "msg_version"
+    __table_args__ = (UniqueConstraint("workspace_id", "vertical", "etapa", "chave"),)
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    vertical: Mapped[str] = mapped_column(String(40), nullable=False)
+    etapa: Mapped[str] = mapped_column(String(30), nullable=False, default="abertura")
+    chave: Mapped[str] = mapped_column(String(64), nullable=False)
+    versao: Mapped[int] = mapped_column(Integer, nullable=False)
+    texto: Mapped[str] = mapped_column(Text, nullable=False)
+    origem: Mapped[str] = mapped_column(String(30), nullable=False, default="importacao")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="ativa")   # ativa, teste, arquivada
+    primeiro_uso: Mapped[str | None] = mapped_column(String(10))
+    created_at: Mapped[datetime] = _created()
+
+
+class MessageStat(Base):
+    __tablename__ = "msg_stat"
+    __table_args__ = (UniqueConstraint("version_id", "dia", "fonte"),)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    version_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("msg_version.id", ondelete="CASCADE"), nullable=False)
+    dia: Mapped[str] = mapped_column(String(10), nullable=False)
+    fonte: Mapped[str] = mapped_column(String(30), nullable=False, default="importacao")
+    enviadas: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    respostas: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    positivas: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    conversoes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    optout: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class ImportBatch(Base):
+    __tablename__ = "import_batch"
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    vertical: Mapped[str] = mapped_column(String(40), nullable=False)
+    arquivo: Mapped[str] = mapped_column(String(300), nullable=False)
+    tipo: Mapped[str] = mapped_column(String(30), nullable=False)
+    resumo: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
+    por: Mapped[str] = mapped_column(String(254), nullable=False)
+    created_at: Mapped[datetime] = _created()
+
+
+class VConversation(Base):
+    """Conversa importada (histórico do dono). Telefone e e-mail mascarados no texto; contato só pelo nome exibido."""
+    __tablename__ = "vertical_conversation"
+    __table_args__ = (UniqueConstraint("workspace_id", "vertical", "chave"),)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    vertical: Mapped[str] = mapped_column(String(40), nullable=False)
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("import_batch.id", ondelete="SET NULL"))
+    chave: Mapped[str] = mapped_column(String(64), nullable=False)
+    canal: Mapped[str] = mapped_column(String(30), nullable=False, default="whatsapp")
+    contato: Mapped[str | None] = mapped_column(String(160))
+    inicio: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ultima: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    iniciada_por: Mapped[str] = mapped_column(String(10), nullable=False, default="nos")
+    respondeu: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    positivo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    converteu: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    optout: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    abertura_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("msg_version.id", ondelete="SET NULL"))
+    mensagens: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+
+
+class AIAgentVersion(Base):
+    """Uma IA que opera a vertical (SDR, follow-up, pautas, relatório, orquestradora…). Cada mudança de prompt/modelo
+    é uma versão; a ativa é a de maior versão com status ativa."""
+    __tablename__ = "ai_agent_version"
+    __table_args__ = (UniqueConstraint("workspace_id", "vertical", "papel", "versao"),)
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    vertical: Mapped[str] = mapped_column(String(40), nullable=False)
+    papel: Mapped[str] = mapped_column(String(40), nullable=False)
+    nome: Mapped[str] = mapped_column(String(120), nullable=False)
+    motor: Mapped[str] = mapped_column(String(20), nullable=False, default="abliterated")   # abliterated, polimata, opus
+    modelo: Mapped[str] = mapped_column(String(80), nullable=False)
+    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    versao: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="ativa")
+    autor: Mapped[str] = mapped_column(String(254), nullable=False)
+    motivo: Mapped[str | None] = mapped_column(Text)
+    remoto: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)   # preset/coleção/treino na Binary plat e Forja
+    created_at: Mapped[datetime] = _created()
+
+
+class Orchestration(Base):
+    """Um pedido em linguagem natural à IA orquestradora e as ações que ela propôs (aplicadas só depois de validadas)."""
+    __tablename__ = "orchestration"
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    vertical: Mapped[str] = mapped_column(String(40), nullable=False)
+    alvo: Mapped[str] = mapped_column(String(20), nullable=False)
+    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    resposta: Mapped[str | None] = mapped_column(Text)
+    acoes: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="proposta")
+    origem: Mapped[str] = mapped_column(String(20), nullable=False, default="humano")
+    instrucao_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    por: Mapped[str] = mapped_column(String(254), nullable=False)
+    created_at: Mapped[datetime] = _created()
+
+
+class Instruction(Base):
+    """O que o dono pediu (na sessão Claude Opus ou aqui). A orquestradora lê e transforma em mudança."""
+    __tablename__ = "instruction"
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _ws()
+    vertical: Mapped[str | None] = mapped_column(String(40))
+    origem: Mapped[str] = mapped_column(String(20), nullable=False, default="opus")
+    texto: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pendente")   # pendente, processada, registrada, descartada
+    orquestracao_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    por: Mapped[str] = mapped_column(String(254), nullable=False)
+    created_at: Mapped[datetime] = _created()

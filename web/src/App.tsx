@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, type Me } from "./api";
-import { ErrorBox } from "./ui";
+import { ErrorBox, useReveal } from "./ui";
 import { LANGS, useI18n, type Lang } from "./i18n";
 import { Icon, type IconName } from "./icons";
 import Login from "./pages/Login";
@@ -19,6 +19,7 @@ import Prospect from "./pages/Prospect";
 import Scanner from "./pages/Scanner";
 import Rotinas from "./pages/Rotinas";
 import Executor from "./pages/Executor";
+import Verticais from "./pages/Verticais";
 import Audit from "./pages/Audit";
 
 type Ctx = { me: Me; refresh: () => void };
@@ -55,6 +56,7 @@ export default function App() {
 type Nav = { path: string; key: string; icon: IconName; perm?: string };
 const NAV: Nav[] = [
   { path: "overview", key: "overview", icon: "grid" },
+  { path: "verticais", key: "verticais", icon: "layers", perm: "executor.read" },
   { path: "fronts", key: "fronts", icon: "fronts" },
   { path: "accounts", key: "accounts", icon: "users" },
   { path: "plays", key: "plays", icon: "play" },
@@ -71,6 +73,7 @@ const NAV: Nav[] = [
 ];
 
 function Shell() {
+  useReveal();
   const { me, refresh } = useSession();
   const { slug, w, can } = useWs();
   const { t, lang, setLang } = useI18n();
@@ -148,6 +151,8 @@ function Shell() {
           <Route path="social" element={<Social />} />
           <Route path="prospect" element={<Prospect />} />
           <Route path="scanner" element={<Scanner />} />
+          <Route path="verticais" element={<Verticais />} />
+          <Route path="verticais/:code" element={<Verticais />} />
           <Route path="executor" element={<Executor />} />
           <Route path="rotinas" element={<Rotinas />} />
           <Route path="integrations" element={<Integrations />} />

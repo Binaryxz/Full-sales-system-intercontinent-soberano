@@ -50,9 +50,9 @@ class BinaryPlat:
             raise BinaryPlatErro(f"{method} {path}: HTTP {r.status_code} {r.text[:160]}")
         return r.json() if r.content else {}
 
-    def chat(self, system: str, user: str, max_tokens: int = 900) -> str:
+    def chat(self, system: str, user: str, max_tokens: int = 900, model: str | None = None) -> str:
         d = self._req("POST", "/chat/completions", json={
-            "model": self.model, "max_tokens": max_tokens, "include_reasoning": False, "stream": False,
+            "model": model or self.model, "max_tokens": max_tokens, "include_reasoning": False, "stream": False,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": mascarar(user)}]})
         return (d["choices"][0]["message"]["content"] or "").strip()
 
@@ -72,3 +72,14 @@ class BinaryPlat:
         d = self._req("POST", "/rag/search", json={"query": mascarar(consulta)[:4000], "collection_ids": [colecao_id], "top_k": top_k})
         itens = d.get("results", d.get("data", []))
         return [str(i.get("text") or i.get("content") or "") for i in itens][:top_k]
+
+    def salvar_prompt(self, nome: str, conteudo: str, descricao: str = "", colecoes: list[str] | None = None,
+                      pid: str | None = None) -> str:
+        """Publica (ou atualiza) o prompt de uma IA na Binary plat; devolve o id remoto."""
+        corpo = {"name": nome[:120], "content": conteudo[:50000], "description": descricao[:500],
+                 "collection_ids": (colecoes or [])[:20]}
+        if pid:
+            self._req("PATCH", f"/prompts/{pid}", json=corpo)
+            return pid
+        d = self._req("POST", "/prompts", json=corpo)
+        return str(d.get("id") or d.get("prompt", {}).get("id") or "")

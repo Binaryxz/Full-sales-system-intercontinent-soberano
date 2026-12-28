@@ -33,6 +33,7 @@ class EScope:
     ws: Workspace
     db: Db
     agente: bool
+    role: str | None = None
 
 
 def escopo(perm: str, agente: str | None = None):
@@ -56,7 +57,7 @@ def escopo(perm: str, agente: str | None = None):
             raise HTTPException(404, "workspace não encontrado")
         if not can(role, perm):
             raise HTTPException(403, f"seu papel ({role}) não permite {perm}")
-        return EScope(user.email, ws, db, False)
+        return EScope(user.email, ws, db, False, role)
     return dep
 
 
