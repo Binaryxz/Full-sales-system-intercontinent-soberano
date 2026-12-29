@@ -404,6 +404,8 @@ def decidir_acao(aid: str, body: AcaoDecisaoIn, sc: EScope = Depends(escopo("exe
         if S.PROIBIDO.search(S._norm(body.texto)):
             raise HTTPException(422, "texto tem promessa falsa (interesse/cadastro/pedido que a pessoa não fez)")
         x.conteudo = {**x.conteudo, "texto_original": x.conteudo.get("texto"), "texto": body.texto}
+    elif body.texto and x.tipo == "post":
+        x.conteudo = {**x.conteudo, "legenda_original": x.conteudo.get("legenda"), "legenda": body.texto}
     x.status = "aprovado" if body.aprovar else "rejeitado"
     x.decidido_por, x.decidido_em, x.motivo = sc.actor, datetime.now(timezone.utc), body.motivo
     audit(sc.db, sc.actor, "executor.outbox_" + x.status, workspace_id=sc.ws.id, target=str(x.id),

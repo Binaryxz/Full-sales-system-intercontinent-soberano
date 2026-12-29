@@ -32,11 +32,14 @@ export default function Social() {
   const [aberto, setAberto] = useState<string | null>(null);
   const q = useApi<Visao>(`/w/${slug}/social`);
   return (
-    <Page k="social" title={t("social")} art="wave" top={q.data && <Barra v={q.data} />}>
+    <Page k="social" title={t("social")} art="wave" top={q.data?.disponivel && <Barra v={q.data} />}>
+      <PostsAgente />
       <Async q={q}>
         {(v) => !v.disponivel ? (
-          <div className="state" data-testid="social-off">
-            <strong>Fábrica de conteúdo não conectada.</strong> {v.motivo}
+          <div className="notice small" data-testid="social-off" style={{ display: "block" }}>
+            <strong>Vídeo e publicação automática ainda não estão ligados.</strong> A fábrica de vídeo não está instalada neste servidor, e o
+            token da Meta guardado precisa das permissões de Instagram para o sistema postar e ler métricas. Até lá, use a fila acima: aprove,
+            copie a legenda, poste pelo app e marque como publicado.
           </div>
         ) : (
           <>
@@ -173,5 +176,94 @@ function Gaveta({ id, v, fechar }: { id: string; v: Visao; fechar: () => void })
       </Async>
     </aside>
     </>
+  );
+}
+
+type PostA = { id: string; marca: string; status: string; tema: string | null; gancho: string | null; legenda: string | null; cta: string | null;
+  criado: string; motivo: string | null; permalink: string | null; publicado_em: string | null };
+type Fila = { pode_aprovar: boolean; aprovar: PostA[]; prontos: PostA[]; publicados: PostA[] };
+
+function PostsAgente() {
+  const { slug, can } = useWs();
+  const q = useApi<Fila>(`/w/${slug}/social/agente`);
+  const [aba, setAba] = useState<"aprovar" | "prontos" | "publicados">("aprovar");
+  const [msg, setMsg] = useState<string | null>(null);
+  const [gerando, setGerando] = useState(false);
+  async function gerar() {
+    setGerando(true); setMsg("Escrevendo os posts. Pode levar até um minuto.");
+    try {
+      const r = await api<{ status: string; resultado: { pautas?: number }; erro: string | null }>(`/w/${slug}/executor/rodar`,
+        { method: "POST", body: { atuacao: "social_conteudo", tarefa: "pautas" } });
+      setMsg(r.status === "executada" ? `${r.resultado.pautas ?? 0} posts novos para aprovar.`
+        : r.status === "simulada" ? "O executor está em simulação, então nada foi criado. Ligue em Começar o dia > Ligar tudo."
+        : `Não saiu nenhum post: ${r.erro ?? "a IA não respondeu"}.`);
+      setAba("aprovar");
+    } catch (e) {
+      const x = e as ApiError;
+      setMsg([0, 502, 504].includes(x.status) ? "Está demorando mais que o normal. Clique em Atualizar daqui a pouco." : `Falhou: ${x.message}`);
+    } finally { setGerando(false); q.reload(); }
+  }
+  return (
+    <section className="card" style={{ marginBottom: 18 }} data-testid="posts-agente">
+      <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
+        <h2 style={{ margin: 0 }}>Posts do agente</h2>
+        <div className="row">
+          {slug === "binary" && can("executor.write") && <button className="btn sm" disabled={gerando} onClick={gerar}>{gerando ? "Escrevendo..." : "Gerar posts agora"}</button>}
+          <button className="btn sm ghost" onClick={() => q.reload()}>Atualizar</button>
+        </div>
+      </div>
+      {msg && <div className="small" role="status" style={{ marginTop: 8 }}>{msg}</div>}
+      <Async q={q}>{(f) => (
+        <>
+          <div className="row tabs" role="tablist" style={{ marginTop: 12 }}>
+            {([["aprovar", "Para aprovar"], ["prontos", "Prontos para postar"], ["publicados", "Publicados"]] as const).map(([k, l]) => (
+              <button key={k} role="tab" aria-selected={aba === k} className={`btn sm ${aba === k ? "" : "ghost"}`} onClick={() => setAba(k)}>{l} ({f[k].length})</button>))}
+          </div>
+          {!f[aba].length && <div className="state">{aba === "aprovar" ? "Nenhum post esperando você. Clique em Gerar posts agora." : aba === "prontos" ? "Nenhum post aprovado esperando publicação." : "Nenhum post marcado como publicado."}</div>}
+          <div style={{ display: "grid", gap: 12 }}>{f[aba].map((p) => <CartaoPost key={p.id} p={p} pode={f.pode_aprovar} feito={q.reload} />)}</div>
+        </>)}
+      </Async>
+    </section>
+  );
+}
+
+function CartaoPost({ p, pode, feito }: { p: PostA; pode: boolean; feito: () => void }) {
+  const { slug } = useWs();
+  const [leg, setLeg] = useState(p.legenda ?? "");
+  const [extra, setExtra] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [copiado, setCopiado] = useState(false);
+  const [busy, setBusy] = useState(false);
+  async function manda(path: string, body: unknown) {
+    setBusy(true); setErr(null);
+    try { await api(`/w/${slug}${path}`, { method: "POST", body }); feito(); }
+    catch (e) { setErr((e as ApiError).message); } finally { setBusy(false); }
+  }
+  const decidir = (aprovar: boolean) => manda(`/executor/outbox/${p.id}/decisao`,
+    { aprovar, motivo: aprovar ? null : extra.trim(), texto: aprovar && leg.trim() && leg !== p.legenda ? leg : null });
+  async function copiar() {
+    try { await navigator.clipboard.writeText([p.legenda, p.cta].filter(Boolean).join("\n\n")); setCopiado(true); setTimeout(() => setCopiado(false), 2000); }
+    catch { setErr("O navegador não deixou copiar. Selecione o texto e copie."); }
+  }
+  const novo = p.status === "aguardando_aprovacao", pronto = p.status === "aprovado" || p.status === "em_envio";
+  return (
+    <div className="card tight">
+      <div className="eyebrow">{p.marca} · {when(p.publicado_em ?? p.criado)}</div>
+      <strong>{p.tema ?? "Post"}</strong>
+      {p.gancho && <div className="small muted">Gancho: {p.gancho}</div>}
+      {novo && pode ? <textarea aria-label="Legenda" rows={5} maxLength={4000} value={leg} onChange={(e) => setLeg(e.target.value)} style={{ width: "100%", marginTop: 8 }} />
+        : <div className="small" style={{ whiteSpace: "pre-wrap", marginTop: 8 }}>{p.legenda ?? "Sem legenda."}</div>}
+      {p.cta && <div className="small muted" style={{ marginTop: 6 }}>Chamada: {p.cta}</div>}
+      {novo && pode && <div className="row" style={{ marginTop: 10, flexWrap: "wrap" }}>
+        <button className="btn sm" disabled={busy} onClick={() => decidir(true)}>Aprovar</button>
+        <input aria-label="Motivo da rejeição" placeholder="Motivo (para rejeitar)" value={extra} onChange={(e) => setExtra(e.target.value)} />
+        <button className="btn sm ghost" disabled={busy || !extra.trim()} onClick={() => decidir(false)}>Rejeitar</button></div>}
+      {pronto && <div className="row" style={{ marginTop: 10, flexWrap: "wrap" }}>
+        <button className="btn sm" onClick={copiar}>{copiado ? "Copiado" : "Copiar legenda"}</button>
+        {pode && <><input aria-label="Link do post" placeholder="Link do post (opcional)" value={extra} onChange={(e) => setExtra(e.target.value)} />
+          <button className="btn sm ghost" disabled={busy} onClick={() => manda(`/social/agente/${p.id}/publicado`, { permalink: extra.trim() || null })}>Já postei</button></>}</div>}
+      {p.permalink && <a className="small" href={p.permalink} target="_blank" rel="noreferrer noopener">ver publicado</a>}
+      {err && <div className="small" role="alert" style={{ marginTop: 6 }}>Falhou: {err}</div>}
+    </div>
   );
 }

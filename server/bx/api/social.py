@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from bx.api.deps import Scope, scoped
 from bx.auth.core import audit
-from bx.db.models import IntegrationSetting, KillSwitchRow
+from bx.db.models import ExecAction, IntegrationSetting, KillSwitchRow
 from bx.settings import get_settings
 from bx.social.fabrica import ETAPAS, TERMINAIS, Conflito, Fabrica, FabricaIndisponivel
 
@@ -152,3 +152,48 @@ def decidir(vid: str, body: Decisao, sc: Scope = Depends(scoped("social.approve"
     audit(sc.db, sc.user.email, acao, workspace_id=sc.ws.id, target=vid, detail=detail)
     sc.db.commit()
     return {**r, "dry_run": False}
+
+
+# ------------------------------------------------------------------ posts escritos pelo agente (não dependem da fábrica)
+
+def _post_agente(x: ExecAction) -> dict:
+    c = x.conteudo or {}
+    return {"id": str(x.id), "marca": c.get("marca") or (x.destino_ref or "").removeprefix("marca:"), "status": x.status,
+            **{k: c.get(k) if isinstance(c.get(k), str) else None for k in ("tema", "gancho", "legenda", "cta")},
+            "criado": x.created_at.isoformat(), "decidido_por": x.decidido_por, "motivo": x.motivo,
+            "permalink": (x.resultado or {}).get("permalink"), "publicado_em": (x.resultado or {}).get("publicado_em")}
+
+
+@router.get("/w/{ws_slug}/social/agente")
+def posts_do_agente(sc: Scope = Depends(scoped())) -> dict:
+    """Fila de posts do agente: para aprovar, prontos para postar e publicados."""
+    base = select(ExecAction).where(ExecAction.workspace_id == sc.ws.id, ExecAction.tipo == "post").order_by(ExecAction.created_at.desc())
+    pega = lambda *st: [_post_agente(x) for x in sc.db.scalars(base.where(ExecAction.status.in_(st)).limit(100))]
+    return {"pode_aprovar": sc.role in ("admin", "director"), "aprovar": pega("aguardando_aprovacao"),
+            "prontos": pega("aprovado", "em_envio"), "publicados": pega("enviado")}
+
+
+class PublicadoIn(BaseModel):
+    permalink: str | None = Field(None, max_length=500, pattern=r"^https://[^\s<>\"]+$")
+
+
+@router.post("/w/{ws_slug}/social/agente/{aid}/publicado")
+def marcar_publicado(aid: str, body: PublicadoIn, sc: Scope = Depends(scoped("social.approve"))) -> dict:
+    """A pessoa postou no app da rede e registra aqui. Só vale para post já aprovado."""
+    import uuid
+    from datetime import datetime, timezone
+    try:
+        uid = uuid.UUID(aid)
+    except ValueError:
+        raise HTTPException(404, "post não encontrado")
+    x = sc.db.scalar(select(ExecAction).where(ExecAction.id == uid, ExecAction.workspace_id == sc.ws.id, ExecAction.tipo == "post"))
+    if x is None:
+        raise HTTPException(404, "post não encontrado")
+    if x.status not in ("aprovado", "em_envio"):
+        raise HTTPException(409, f"post está {x.status}: só dá para marcar o que foi aprovado")
+    x.status = "enviado"
+    x.resultado = {**(x.resultado or {}), "permalink": body.permalink, "publicado_em": datetime.now(timezone.utc).isoformat(),
+                   "relatado_por": sc.user.email}
+    audit(sc.db, sc.user.email, "social.publicado_a_mao", workspace_id=sc.ws.id, target=str(x.id), detail={"permalink": body.permalink})
+    sc.db.commit()
+    return _post_agente(x)
