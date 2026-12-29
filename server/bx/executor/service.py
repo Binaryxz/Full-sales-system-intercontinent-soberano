@@ -592,6 +592,17 @@ def executar_tarefa(db: Db, ws: Workspace, a: dict, plano: ActuationPlan, t: dic
     return run
 
 
+def _avisar_pendentes(db: Db, ws: Workspace) -> None:
+    """Um aviso no WhatsApp do dono quando há itens da outbox esperando aprovação (no máximo a cada 10 min)."""
+    from bx import aprovacao_whatsapp
+    n = db.scalar(select(func.count()).select_from(ExecAction).where(
+        ExecAction.workspace_id == ws.id, ExecAction.status == "aguardando_aprovacao")) or 0
+    if n:
+        aprovacao_whatsapp.avisar(f"outbox:{ws.slug}:{n}", f"{n} envio(s) aguardando sua aprovação",
+                                  "Mensagens, ligações ou posts preparados pelo executor. Nada sai sem você aprovar.",
+                                  f"/w/{ws.slug}/executor", ws_slug=ws.slug)
+
+
 def tick(db: Db, agora: datetime | None = None, plat_factory=None) -> dict:
     """Uma batida: para cada workspace com o executor ligado, roda as tarefas devidas agora."""
     agora = agora or datetime.now(timezone.utc)
@@ -599,6 +610,10 @@ def tick(db: Db, agora: datetime | None = None, plat_factory=None) -> dict:
     for ws in db.scalars(select(Workspace)):
         if modo(db, ws) == "off":
             continue
+        try:
+            _avisar_pendentes(db, ws)
+        except Exception:   # noqa: BLE001 — aviso nunca para o heartbeat
+            pass
         plat = None
         for a in do_workspace(ws.slug):
             m = modo(db, ws, a["id"])

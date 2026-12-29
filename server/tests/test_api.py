@@ -1560,3 +1560,34 @@ def test_motor_binary_504_vira_aviso_claro_e_nao_mascara_resultado():
                            {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "binary_plat", "input": {}}]},
                            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "saldo 99.85"}]}], 100)
     assert "98765" not in corpo["messages"][1]["content"] and "99.85" in corpo["messages"][-1]["content"]
+
+
+def test_aviso_whatsapp_de_aprovacao(monkeypatch):
+    from types import SimpleNamespace as NS
+    from bx import aprovacao_whatsapp as aw
+    aw._ultimo.clear(); aw.enviados.clear()
+    chamadas = []
+
+    class C:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def post(self, url, headers, json):
+            chamadas.append(json)
+            if json["type"] == "text":   # fora da janela de 24h
+                return NS(status_code=400, content=b"x", json=lambda: {"error": {"code": 131047, "message": "Re-engagement message"}})
+            return NS(status_code=200, content=b"x", json=lambda: {"messages": [{"id": "wamid.1"}]})
+    monkeypatch.setattr(aw, "_http_factory", lambda: C())
+    aw.avisar("t1", "teste", "resumo", "/w/binary/ia-geral")          # sem número: não manda nada
+    assert not chamadas
+    monkeypatch.setenv("BX_APROVACAO_WHATSAPP", "+55 11 90000-0000")
+    monkeypatch.setenv("BX_META_TOKEN", "tok-teste-123456789")
+    monkeypatch.setenv("BX_META_PHONE_ID", "123")
+    monkeypatch.setenv("BX_APROVACAO_TEMPLATE", "-")                 # modelo desligado: só tenta texto
+    aw.avisar("t1", "teste", "resumo", "/w/binary/ia-geral")
+    assert chamadas[0]["to"] == "5511900000000" and len(chamadas) == 1 and aw.enviados[-1]["ok"] is False
+    monkeypatch.delenv("BX_APROVACAO_TEMPLATE")                      # padrão: bx_aprovacao_dono
+    aw._ultimo.clear()
+    aw.avisar("t2", "IA propôs: definir_modo", "ligar dry-run", "/w/binary/ia-geral")
+    assert chamadas[-1]["template"]["name"] == "bx_aprovacao_dono" and aw.enviados[-1] == {**aw.enviados[-1], "ok": True, "via": "modelo"}
+    aw.avisar("t2", "de novo", "x", "/")    # mesma chave em menos de 10 min: não repete
+    assert len(chamadas) == 3

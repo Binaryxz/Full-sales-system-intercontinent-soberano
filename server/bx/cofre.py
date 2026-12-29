@@ -30,6 +30,8 @@ EXTRAS = [
     (("META_AD_ACCOUNT_ID",), "meta_ad_account", "Meta · conta de anúncios (act_…)", False),
     (("META_WABA_ID",), "meta_waba_id", "Meta · WhatsApp Business Account ID", False),
     (("META_PHONE_NUMBER_ID",), "meta_phone_id", "Meta · Phone Number ID", False),
+    (("APROVACAO_WHATSAPP",), "aprovacao_whatsapp", "Aprovações · seu WhatsApp para avisos de operação crítica (+55…)", False),
+    (("APROVACAO_TEMPLATE",), "aprovacao_template", "Aprovações · modelo WhatsApp aprovado para fora da janela de 24h (nome:pt_BR)", False),
     (("META_APP_ID",), "meta_app_id", "Meta · App ID", False),
     (("META_APP_SECRET",), "meta_app_secret", "Meta · App Secret", True),
     (("META_VERIFY_TOKEN",), "meta_verify_token", "Meta · token de verificação do webhook", True),

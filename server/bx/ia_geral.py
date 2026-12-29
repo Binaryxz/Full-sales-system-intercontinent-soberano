@@ -141,7 +141,8 @@ def nome_modelo(ws: Workspace) -> str:
 
 
 # ------------------------------------------------------------------ motor Binary (modelo obliterado, ferramentas por texto)
-_FERR_RE = re.compile(r"<ferramenta>\s*(\{.*?\})\s*</ferramenta>", re.S)
+# tolera fechamento errado (</ferruta>, </ferramentas>) ou ausente no fim da resposta
+_FERR_RE = re.compile(r"<ferramenta>\s*(\{.*?\})\s*(?:</\s*ferr?\w*\s*>|$)", re.S)
 _THINK_RE = re.compile(r"<think>.*?</think>", re.S)
 
 
@@ -167,10 +168,18 @@ Para usar uma ferramenta, escreva um bloco exatamente assim, com JSON válido:
 <ferramenta>{"nome": "NOME", "argumentos": {...}}</ferramenta>
 Pode pôr vários blocos numa resposta. Quando escrever blocos, não escreva mais nada: espere os resultados, que chegam
 na próxima mensagem como "Resultado de NOME". Só responda ao dono (sem blocos) quando já tiver os dados.
+O resultado é para você ler, não para mostrar: nunca copie JSON para o dono. Responda com um resumo curto em português,
+com os números que importam (listas em tópicos, no máximo 8 linhas), e sugira o próximo passo.
 Nunca invente números: use as ferramentas. Ações de risco só por `propor`; o dono aprova na tela.
 
 ## Ferramentas
 """
+
+
+def _curto_txt(c, n: int = 2500):
+    """A plat roda em CPU: resultado de ferramenta longo custa minutos de leitura. Corta mantendo o começo."""
+    t = c if isinstance(c, str) else json.dumps(c, ensure_ascii=False, default=str)
+    return t if len(t) <= n else t[:n] + f" …[cortado: {len(t) - n} caracteres a mais; peça um recorte menor se precisar]"
 
 
 class BinaryMotor:
@@ -218,12 +227,13 @@ class BinaryMotor:
                         nomes[b["id"]] = b["name"]
             conteudo = m["content"]
             if isinstance(conteudo, list):
-                conteudo = [dict(b, _nome=nomes.get(b.get("tool_use_id"), "ferramenta")) if b.get("type") == "tool_result" else b for b in conteudo]
+                conteudo = [dict(b, _nome=nomes.get(b.get("tool_use_id"), "ferramenta"), content=_curto_txt(b.get("content")))
+                            if b.get("type") == "tool_result" else b for b in conteudo]
             texto = self._txt(conteudo)
             de_ferramenta = isinstance(conteudo, list) and any(b.get("type") == "tool_result" for b in conteudo)
             # só o texto digitado pelo dono é mascarado; resultado de ferramenta (saldos, contagens) vai como está
             out.append({"role": m["role"], "content": mascarar(texto) if m["role"] == "user" and not de_ferramenta else texto})
-        return {"model": self.modelo, "max_tokens": min(max_tokens, 8000), "include_reasoning": False, "messages": out}
+        return {"model": self.modelo, "max_tokens": min(max_tokens, 2000), "include_reasoning": False, "messages": out}
 
     @staticmethod
     def _resposta(bruto: str):
@@ -422,6 +432,9 @@ def executar(db: Db, ws: Workspace, actor: str, nome: str, a: dict, role: str | 
                "resumo": str(a.get("resumo", ""))[:600], "status": "pendente"}
         turno.artefatos.append(art)
         audit(db, actor, "ia_geral.proposta", workspace_id=ws.id, target=acao, detail={"args": sorted(args)})
+        from bx import aprovacao_whatsapp
+        aprovacao_whatsapp.avisar(f"ia:{art['id']}", f"A IA Geral propôs: {acao}", art["resumo"] or acao,
+                                  f"/w/{ws.slug}/ia-geral", ws_slug=ws.slug)
         return {"proposta": art["id"], "status": "aguardando o dono aprovar no chat"}
     if nome == "panorama":
         integ = {r.integration: r.mode for r in db.scalars(select(IntegrationSetting).where(IntegrationSetting.workspace_id == ws.id))}
