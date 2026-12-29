@@ -319,7 +319,7 @@ class BinaryMotor:
                 fora = isinstance(e, httpx.TransportError) or any(f"HTTP {c}" in str(e) for c in (502, 503, 504, 524))
                 if not fora:
                     raise
-                if tentativa == 1:
+                if tentativa == 1 or isinstance(e, BinaryPlatErro):   # 504 do portal: repetir na hora só dobra a espera
                     raise IAIndisponivel("A Binary plat (modelo 35B) não respondeu a tempo: o servidor dela está fora do ar ou "
                                          "sobrecarregado agora. Não é o bxsales. Tente de novo em alguns minutos.") from None
         return self._resposta(d["choices"][0]["message"].get("content") or "")
@@ -760,7 +760,21 @@ def conversar(db: Db, ws: Workspace, actor: str, historico: list[dict], texto: s
         kw = dict(model=MODELO, max_tokens=16000, system=sistema, tools=FERRAMENTAS, messages=msgs,
                   thinking={"type": "adaptive"}, output_config={"effort": "high"},
                   betas=["server-side-fallback-2026-07-01"], fallbacks="default")
-        resposta = _chamar(client, kw, emit)
+        try:
+            resposta = _chamar(client, kw, emit)
+        except IAIndisponivel:
+            # a Binary plat não respondeu: se houver chave da Anthropic, o mesmo turno segue no Opus
+            if not isinstance(client, BinaryMotor) or not cofre.get("anthropic_key") or _client_factory:
+                raise
+            import anthropic
+            client = anthropic.Anthropic(api_key=cofre.get("anthropic_key"), max_retries=2, timeout=300)
+            if emit:
+                emit({"t": "texto", "d": "_(a Binary plat não respondeu; segui com o Opus)_\n\n"})
+            try:
+                resposta = _chamar(client, kw, emit)
+            except anthropic.APIStatusError as e:
+                raise IAIndisponivel("A Binary plat não respondeu e o Opus recusou a chamada: "
+                                     + (getattr(e, "message", "") or str(e))[:160]) from None
         conteudo_ia = _eco([_bloco(b) for b in resposta.content])
         msgs.append({"role": "assistant", "content": conteudo_ia})
         if resposta.stop_reason == "pause_turn":
