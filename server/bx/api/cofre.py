@@ -46,21 +46,25 @@ _http_factory = None   # testes substituem
 
 
 @router.post("/cofre/importar")
-async def importar(arquivo: UploadFile = File(...), user: User = Depends(_super), db: Db = Depends(get_db)) -> dict:
+def importar(arquivo: UploadFile = File(...), user: User = Depends(_super), db: Db = Depends(get_db)) -> dict:
     """Lê um handoff (.md, .env, .zip...) e guarda os tokens que o sistema usa, só os que o serviço aceitar.
-    Nenhum valor volta na resposta nem vai para log."""
+    Nenhum valor volta na resposta nem vai para log. Síncrono (roda fora do loop) e com os testes em paralelo."""
     import httpx
-    dados = await arquivo.read()
+    from concurrent.futures import ThreadPoolExecutor
+    dados = arquivo.file.read()
     if len(dados) > 60_000_000:
         raise HTTPException(413, "arquivo grande demais")
     try:
         achados = cofre.candidatos(arquivo.filename or "", dados)
     except Exception:
         raise HTTPException(422, "não consegui ler o arquivo")
-    http = _http_factory() if _http_factory else httpx.Client(timeout=15)
+    http = _http_factory() if _http_factory else httpx.Client(timeout=8)
+    pares = [(n, v) for n, vs in achados.items() for v in vs[:4]]
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        res = dict(zip(pares, ex.map(lambda nv: cofre.validar(nv[0], nv[1], http, achados), pares)))
     resultado = {}
-    for nome, valores in sorted(achados.items(), key=lambda x: x[0] != "wati_url"):   # URL antes do token que a usa
-        testes = [(v, cofre.validar(nome, v, http, achados)) for v in valores]
+    for nome, valores in sorted(achados.items()):
+        testes = [(v, res[(nome, v)]) for v in valores[:4]]
         bom = next((v for v, ok in testes if ok), None)
         sem_teste = all(ok is None for _, ok in testes)
         if bom is None and sem_teste:

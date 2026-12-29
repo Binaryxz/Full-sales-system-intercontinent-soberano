@@ -143,8 +143,9 @@ MAPA = {"CHATWOOT_API_TOKEN": "chatwoot_token", "CHATWOOT_TOKEN": "chatwoot_toke
 for _envs, _nome, _rot, _seg in EXTRAS:
     for _e in _envs:
         MAPA[_e] = _nome
-_LINHA = _re.compile(r"\b(" + "|".join(sorted(MAPA, key=len, reverse=True)) + r")\b\s*[=:]\s*[\"']?([^\s\"'`#,;]{3,400})")
-_FALSOS = ("xxx", "changeme", "seu_token", "your_", "example", "placeholder")
+_LINHA = _re.compile(r"\b(" + "|".join(sorted(MAPA, key=len, reverse=True)) + r")\b\s*[=:]\s*[\"']?([^\s\"'`#,;]{1,400})")
+_FALSOS = ("xxx", "changeme", "seu_token", "your_", "example", "placeholder", "cole_aqui", "coleaqui", "preencha", "...")
+_OUTRA_CHAVE = _re.compile(r"^[A-Z][A-Z0-9_]{2,}=")   # "META_WABA_ID=META_PHONE_NUMBER_ID=": a linha ficou sem valor
 
 
 def candidatos(nome: str, dados: bytes) -> dict[str, list[str]]:
@@ -161,12 +162,14 @@ def candidatos(nome: str, dados: bytes) -> dict[str, list[str]]:
     for t in textos:
         for chave, valor in _LINHA.findall(t):
             nome_c = MAPA[chave]
-            if any(f in valor.lower() for f in _FALSOS) or valor.startswith(("$", "<", "{")) or \
+            if any(f in valor.lower() for f in _FALSOS) or valor.startswith(("$", "<", "{")) or _OUTRA_CHAVE.match(valor) or \
+                    not valor.strip(".-_*") or \
                     "}" in valor or (nome_c in SEGREDOS and (len(valor) < 16 or not any(c.isdigit() for c in valor))):
                 continue
             lst = out.setdefault(MAPA[chave], [])
-            if valor not in lst:
-                lst.append(valor)
+            if valor in lst:
+                lst.remove(valor)
+            lst.insert(0, valor)   # como num .env, a última atribuição vale: ela é a primeira candidata
     return out
 
 
