@@ -1544,3 +1544,19 @@ def test_motor_binary_sem_stream_como_conector():
     ev = []
     r = ia._chamar(m, dict(system="s", messages=[{"role": "user", "content": "saldo?"}], max_tokens=100), ev.append)
     assert "".join(e["d"] for e in ev if e["t"] == "texto").strip() == "Saldo: US$ 99,85." and r.stop_reason == "end_turn"
+
+
+def test_motor_binary_504_vira_aviso_claro_e_nao_mascara_resultado():
+    import pytest
+    from types import SimpleNamespace as NS
+    from bx import ia_geral as ia
+    from bx.executor.binaryplat import BinaryPlatErro
+    def fora(metodo, caminho, json):
+        raise BinaryPlatErro("POST /chat/completions: HTTP 504 <html>")
+    m = ia.BinaryMotor(NS(base_url="x", key="k", _req=fora, http=None), "m"); m.usar_stream = False
+    with pytest.raises(ia.IAIndisponivel, match="fora do ar"):
+        m.create(system="s", messages=[{"role": "user", "content": "oi"}])
+    corpo = m._corpo("s", [{"role": "user", "content": "meu fone 11 98765-4321"},
+                           {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "binary_plat", "input": {}}]},
+                           {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "saldo 99.85"}]}], 100)
+    assert "98765" not in corpo["messages"][1]["content"] and "99.85" in corpo["messages"][-1]["content"]

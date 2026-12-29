@@ -220,7 +220,9 @@ class BinaryMotor:
             if isinstance(conteudo, list):
                 conteudo = [dict(b, _nome=nomes.get(b.get("tool_use_id"), "ferramenta")) if b.get("type") == "tool_result" else b for b in conteudo]
             texto = self._txt(conteudo)
-            out.append({"role": m["role"], "content": mascarar(texto) if m["role"] == "user" else texto})
+            de_ferramenta = isinstance(conteudo, list) and any(b.get("type") == "tool_result" for b in conteudo)
+            # só o texto digitado pelo dono é mascarado; resultado de ferramenta (saldos, contagens) vai como está
+            out.append({"role": m["role"], "content": mascarar(texto) if m["role"] == "user" and not de_ferramenta else texto})
         return {"model": self.modelo, "max_tokens": min(max_tokens, 8000), "include_reasoning": False, "messages": out}
 
     @staticmethod
@@ -308,13 +310,18 @@ class BinaryMotor:
         return _St()
 
     def create(self, *, system, messages, max_tokens=16000, **_):
-        for tentativa in range(3):
+        from bx.executor.binaryplat import BinaryPlatErro
+        for tentativa in range(2):
             try:
                 d = self.plat._req("POST", "/chat/completions", json=self._corpo(system, messages, max_tokens) | {"stream": False})
                 break
-            except httpx.TransportError:
-                if tentativa == 2:
-                    raise RuntimeError("a Binary plat fechou a conexão três vezes; tente de novo em instantes") from None
+            except (httpx.TransportError, BinaryPlatErro) as e:
+                fora = isinstance(e, httpx.TransportError) or any(f"HTTP {c}" in str(e) for c in (502, 503, 504, 524))
+                if not fora:
+                    raise
+                if tentativa == 1:
+                    raise IAIndisponivel("A Binary plat (modelo 35B) não respondeu a tempo: o servidor dela está fora do ar ou "
+                                         "sobrecarregado agora. Não é o bxsales. Tente de novo em alguns minutos.") from None
         return self._resposta(d["choices"][0]["message"].get("content") or "")
 
 
