@@ -2021,3 +2021,28 @@ def test_receita_baixa_filtra_setores_e_importa(app_client, monkeypatch, tmp_pat
     assert ia_sistema.faixa("POST", "receita/baixar") == "direta" and ia_sistema.faixa("GET", "receita/estado") == "ler"
     leitor = login(app_client, "leitor@binaryxz.com")
     assert leitor.post("/api/w/binary/receita/baixar", json={}, headers=H).status_code == 403
+
+
+def test_rotina_da_receita_so_no_workspace_certo_e_respeita_kill_switch(app_client, monkeypatch, tmp_path):
+    from bx.prospect import receita
+    from bx.db.models import KillSwitchRow, Workspace
+    from bx.db.session import factory
+    from bx.settings import get_settings
+    monkeypatch.setenv("BX_RECEITA_DIR", str(tmp_path / "rf"))
+    monkeypatch.setattr(get_settings(), "env", "homolog")
+    chamadas = []
+    monkeypatch.setattr(receita, "meses", lambda http: ["2026-12"])
+    monkeypatch.setattr(receita, "iniciar", lambda *a, **k: chamadas.append(a) or {})
+    with factory()() as db:
+        b = db.query(Workspace).filter_by(slug="binary").one()
+        core = db.query(Workspace).filter_by(slug="core").one()
+        for k in db.query(KillSwitchRow).filter_by(workspace_id=b.id, released_at=None):
+            k.released_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+        db.flush()
+        receita.talvez_automatico(db, core)
+        assert chamadas == []                                   # Core fora
+        receita.talvez_automatico(db, b)
+        assert chamadas and chamadas[0][0] == "binary" and chamadas[0][2] == "2026-12"
+        receita.talvez_automatico(db, b)
+        assert len(chamadas) == 1                               # no máximo a cada 12 h
+        db.rollback()

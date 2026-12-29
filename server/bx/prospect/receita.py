@@ -389,14 +389,30 @@ def _executar(http: httpx.Client, e: dict) -> None:
 
 # ------------------------------------------------------------------ automático (heartbeat do executor)
 
+def workspaces_auto() -> set[str]:
+    return {x.strip() for x in os.environ.get("BX_RECEITA_WORKSPACES", "binary").split(",") if x.strip()}
+
+
 def talvez_automatico(db, ws) -> None:
-    """Uma vez por mês: saiu base nova da Receita e a prospecção não está off → baixa e importa sozinho.
-    Olha a Receita no máximo a cada 12 h."""
-    from bx.prospect.service import mode
+    """Rotina: saiu base nova da Receita → baixa e importa sozinho (só lê dado público, não envia nada).
+    Vale para os workspaces de BX_RECEITA_WORKSPACES (padrão: binary; o Core fica de fora por governança).
+    Kill switch do workspace ou da integração prospect para a rotina. Olha a Receita no máximo a cada 12 h."""
+    from sqlalchemy import select
+    from bx.db.models import KillSwitchRow
     from bx.settings import get_settings
-    if get_settings().env in ("test", "dev") or mode(db, ws) == "off" or (_thread and _thread.is_alive()):
+    if get_settings().env in ("test", "dev") or ws.is_demo or ws.slug not in workspaces_auto():
+        return
+    if _thread and _thread.is_alive():
+        return
+    travado = db.scalar(select(KillSwitchRow.id).where(
+        KillSwitchRow.workspace_id == ws.id, KillSwitchRow.released_at.is_(None),
+        (KillSwitchRow.scope == "workspace") | ((KillSwitchRow.scope == "integration") & (KillSwitchRow.value == "prospect"))))
+    if travado:
         return
     e = estado()
+    if e.get("interrompido") and e.get("workspace") == ws.slug:
+        iniciar(ws.slug, "agente:receita", e.get("mes"), e.get("verticais"), e.get("limite") or LIMITE_POR_SETOR)
+        return
     ult = e.get("checado_em")
     if ult and (datetime.now(timezone.utc) - datetime.fromisoformat(ult)).total_seconds() < 12 * 3600:
         return
