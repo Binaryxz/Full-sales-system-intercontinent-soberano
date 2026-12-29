@@ -2117,3 +2117,17 @@ def test_ja_chamamos_cruza_todos_os_canais_e_apollo(app_client, monkeypatch, tmp
     assert [l["cnpj"] for l in nunca] == ["91000000000404"]
     det = d.get(f"/api/w/binary/prospect/leads/{itens['91000000000303']['id']}").json()
     assert det["historico"]["apollo"]["cargo"] == "CEO" and any("já chamado" in x for x in det["score_reasons"])
+
+
+def test_conferencia_mostra_o_que_foi_importado_sem_valores(app_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("BX_COFRE", str(tmp_path / "c.json"))
+    from bx import cofre
+    cofre.definir("chatwoot_token", "tok_conferencia_123456")
+    d = login(app_client, "diretor@binaryxz.com")
+    r = d.get("/api/w/binary/inicio/conferencia")
+    assert r.status_code == 200, r.text
+    j = r.json()
+    ch = {c["nome"]: c for c in j["chaves"]}
+    assert ch["chatwoot_token"]["guardada"] and not ch["apollo_key"]["guardada"] and j["chaves_esperadas"] == 21
+    assert "tok_conferencia" not in r.text and {v["code"] for v in j["verticais"]}
+    assert login(app_client, "leitor@binaryxz.com").get("/api/w/binary/inicio/conferencia").status_code == 403

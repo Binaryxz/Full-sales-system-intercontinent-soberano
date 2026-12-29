@@ -52,6 +52,53 @@ export default function Inicio() {
           </>
         )}
       </Async>
+      {can("fronts.write") && <Conferencia />}
     </Page>
+  );
+}
+
+
+type Conf = {
+  chaves: { nome: string; rotulo: string; guardada: boolean; testada: boolean | null }[]; chaves_guardadas: number; chaves_esperadas: number;
+  outras_chaves: { nome: string; rotulo: string }[];
+  verticais: { code: string; nome: string; conversas_importadas: number; importacoes: number; ultima_importacao: string | null;
+    rotina_versoes: number; ias: number; aprendizados: number; leads: number; instrucoes: number }[];
+  aprendizados_total: number; aprendizados_por_atuacao: Record<string, number>; catalogo_rotinas: number; metas: number;
+  scanner: { fotos: number; ultima: string | null }; crm: { pessoas: number; conversas: number }; executor_ultimo_batimento: string | null;
+};
+
+function Conferencia() {
+  const { slug } = useWs();
+  const q = useApi<Conf>(`/w/${slug}/inicio/conferencia`);
+  const z = (n: number) => (n ? n.toLocaleString() : <span style={{ color: "var(--danger, #c33)" }}>0</span>);
+  return (
+    <section className="card" style={{ marginTop: 16 }}>
+      <h2 style={{ marginTop: 0 }}>Conferência: o que está de fato no servidor</h2>
+      <Async q={q}>
+        {(c) => (
+          <>
+            <div className="small" style={{ marginBottom: 8 }}>
+              <strong>Chaves: {c.chaves_guardadas} de {c.chaves_esperadas}</strong> do seu arquivo estão guardadas no cofre.
+              {c.chaves.some((k) => !k.guardada) && <> Faltam: {c.chaves.filter((k) => !k.guardada).map((k) => k.rotulo).join(", ")}.</>}
+              {c.chaves.some((k) => k.testada === false) && <> Testadas com erro: {c.chaves.filter((k) => k.testada === false).map((k) => k.rotulo).join(", ")}.</>}
+              {!!c.outras_chaves.length && <span className="muted"> Também guardadas: {c.outras_chaves.map((k) => k.rotulo).join(", ")}.</span>}
+            </div>
+            <div className="tablewrap"><table>
+              <thead><tr><th>Vertical</th><th>Conversas do histórico</th><th>Importações</th><th>Rotina (versões)</th><th>IAs</th><th>Aprendizados</th><th>Instruções</th><th>Leads</th></tr></thead>
+              <tbody>{c.verticais.map((v) => (
+                <tr key={v.code}><td>{v.nome}</td><td>{z(v.conversas_importadas)}</td>
+                  <td>{z(v.importacoes)}{v.ultima_importacao ? <div className="small muted">última {v.ultima_importacao}</div> : null}</td>
+                  <td>{z(v.rotina_versoes)}</td><td>{z(v.ias)}</td><td>{z(v.aprendizados)}</td><td>{v.instrucoes}</td><td>{v.leads.toLocaleString()}</td></tr>))}
+              </tbody>
+            </table></div>
+            <div className="small muted" style={{ marginTop: 8 }}>
+              Aprendizados ativos: {c.aprendizados_total} · catálogo de rotinas dos agentes: {c.catalogo_rotinas} · metas: {c.metas} ·
+              scanner: {c.scanner.fotos} fotos{c.scanner.ultima ? ` (última ${c.scanner.ultima})` : ""} · CRM: {c.crm.pessoas} pessoas, {c.crm.conversas} conversas ·
+              executor: {c.executor_ultimo_batimento ? `último batimento ${c.executor_ultimo_batimento}` : "sem batimento"}. Zero em vermelho = não foi importado.
+            </div>
+          </>
+        )}
+      </Async>
+    </section>
   );
 }

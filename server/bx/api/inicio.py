@@ -182,3 +182,57 @@ def ligar_tudo(body: LigarIn, sc: Scope = Depends(scoped("fronts.write"))) -> di
         KillSwitchRow.workspace_id == sc.ws.id, KillSwitchRow.released_at.is_(None)))]
     sc.db.commit()
     return {"ligadas": ligadas, "ja_ligadas": ja, "faltam": faltam, "kill_switches_ativos": travas}
+
+
+# ------------------------------------------------------------------ conferência (o que de fato está no servidor)
+
+# campos que o arquivo de chaves do dono preenche (só nomes; os valores nunca saem do cofre)
+CHAVES_ESPERADAS = ["anthropic_key", "apollo_key", "aprovacao_whatsapp", "binary_plat_key", "binary_plat_url", "chatwoot_conta",
+                    "chatwoot_token", "companies_house_key", "elevenlabs_key", "email_from", "meta_app_secret", "meta_phone_id",
+                    "meta_token", "meta_waba_id", "polimata_token", "twenty_key", "twenty_url", "zoho_client_id",
+                    "zoho_client_secret", "zoho_dc", "zoho_refresh_token"]
+
+
+@router.get("/w/{ws_slug}/inicio/conferencia")
+def conferencia(sc: Scope = Depends(scoped("fronts.write"))) -> dict:
+    """Contagens do que foi importado: chaves (só nomes), histórico e aprendizados por vertical, rotinas, IAs,
+    scanner, executor e prospecção. Nenhum conteúdo nem dado de contato."""
+    from sqlalchemy import func
+    from bx.db.models import (AIAgentVersion, CatalogItemRow, Conversation, ExecutorBeat, Goal, ImportBatch, Instruction,
+                              Learning, MessageVersion, Person, ProspectLead, ScanSnapshot, VConversation, Vertical,
+                              VerticalRoutine)
+    db, ws = sc.db, sc.ws
+
+    def n(model, *cond):
+        return db.scalar(select(func.count()).select_from(model).where(model.workspace_id == ws.id, *cond)) or 0
+
+    estado = {i["nome"]: i for i in cofre.estado()}
+    chaves = [{"nome": k, "rotulo": estado.get(k, {}).get("rotulo", k), "guardada": bool(estado.get(k, {}).get("definido")),
+               "testada": estado.get(k, {}).get("testado")} for k in CHAVES_ESPERADAS]
+    extras = [{"nome": k, "rotulo": v["rotulo"]} for k, v in estado.items() if v["definido"] and k not in CHAVES_ESPERADAS]
+    aprend = dict(db.execute(select(Learning.atuacao, func.count()).where(Learning.workspace_id == ws.id, Learning.status == "ativo")
+                             .group_by(Learning.atuacao)).all())
+    verticais = []
+    for v in db.scalars(select(Vertical).where(Vertical.workspace_id == ws.id).order_by(Vertical.ordem)):
+        ult = db.scalar(select(func.max(ImportBatch.created_at)).where(ImportBatch.workspace_id == ws.id, ImportBatch.vertical == v.code))
+        verticais.append({
+            "code": v.code, "nome": v.nome,
+            "conversas_importadas": n(VConversation, VConversation.vertical == v.code),
+            "importacoes": n(ImportBatch, ImportBatch.vertical == v.code), "ultima_importacao": ult.isoformat()[:10] if ult else None,
+            "rotina_versoes": n(VerticalRoutine, VerticalRoutine.vertical == v.code),
+            "ias": n(AIAgentVersion, AIAgentVersion.vertical == v.code),
+            "versoes_mensagem": n(MessageVersion, MessageVersion.vertical == v.code) if hasattr(MessageVersion, "vertical") else None,
+            "aprendizados": sum(c for a, c in aprend.items() if a in (v.atuacoes or []) or a == f"vertical:{v.code}"),
+            "atuacoes": v.atuacoes or [], "leads": n(ProspectLead, ProspectLead.vertical == v.code),
+            "instrucoes": n(Instruction, Instruction.vertical == v.code)})
+    snap = db.scalar(select(func.max(ScanSnapshot.generated_at)).where(ScanSnapshot.workspace_id == ws.id))
+    beat = db.scalar(select(func.max(ExecutorBeat.ultimo)))
+    return {
+        "chaves": chaves, "chaves_guardadas": sum(c["guardada"] for c in chaves), "chaves_esperadas": len(chaves), "outras_chaves": extras,
+        "verticais": verticais,
+        "aprendizados_por_atuacao": dict(sorted(aprend.items())), "aprendizados_total": sum(aprend.values()),
+        "catalogo_rotinas": n(CatalogItemRow), "metas": n(Goal),
+        "scanner": {"fotos": n(ScanSnapshot), "ultima": snap.isoformat()[:16] if snap else None},
+        "crm": {"pessoas": n(Person), "conversas": n(Conversation)},
+        "executor_ultimo_batimento": beat.isoformat()[:16] if beat else None,
+    }
