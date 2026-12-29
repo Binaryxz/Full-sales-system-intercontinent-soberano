@@ -1923,3 +1923,20 @@ def test_conectores_da_plat_pelo_chat(app_client, monkeypatch, tmp_path):
             ia.executar(db, b, "dir@x", "propor", {"acao": "agente_plat", "argumentos": {"objetivo": "pagar a fatura do servidor",
                                                                                          "usar_carteira": True}}, turno=ia.Turno())
         db.rollback()
+
+
+def test_ligar_tudo_so_liga_o_que_tem_chave(app_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("BX_COFRE", str(tmp_path / "c.json"))
+    from bx import cofre
+    cofre.definir("chatwoot_token", "tok_chatwoot_falso_123456")
+    d = login(app_client, "diretor@binaryxz.com")
+    assert d.post("/api/w/binary/inicio/ligar-tudo", json={"confirmo": False}, headers=H).status_code == 422
+    r = d.post("/api/w/binary/inicio/ligar-tudo", json={"confirmo": True}, headers=H)
+    assert r.status_code == 200, r.text
+    j = r.json()
+    ligadas = set(j["ligadas"]) | set(j["ja_ligadas"])
+    faltam = {f["integracao"] for f in j["faltam"]}
+    assert "chatwoot" in ligadas and "email" in faltam and "email" not in ligadas
+    assert "tok_chatwoot" not in r.text
+    sdr = login(app_client, "leitor@binaryxz.com")
+    assert sdr.post("/api/w/binary/inicio/ligar-tudo", json={"confirmo": True}, headers=H).status_code == 403

@@ -95,3 +95,66 @@ def inicio(sc: Scope = Depends(scoped())) -> dict:
     ordem = {"falta": 0, "atencao": 1, "ok": 2}
     itens.sort(key=lambda i: ordem[i["estado"]])
     return {"itens": itens, "prontos": sum(i["estado"] == "ok" for i in itens), "total": len(itens)}
+
+
+# ------------------------------------------------------------------ ligar tudo (ação do dono, na tela)
+from pydantic import BaseModel  # noqa: E402
+
+from bx.auth.core import audit  # noqa: E402
+from bx.db.models import KillSwitchRow  # noqa: E402
+
+
+def _requisitos(s) -> dict:
+    """integração -> o que precisa estar no cofre (None = não precisa de chave)."""
+    from bx import email_zoho
+    from bx.prospect import agente_plat
+    tem = lambda n: bool(cofre.get(n))   # noqa: E731
+    plat = bool(s.binary_plat_key or tem("binary_plat_key"))
+    return {
+        "executor": (plat, "falta a chave da Binary plat"),
+        "verticais": (plat, "falta a chave da Binary plat"),
+        "chatwoot": (tem("chatwoot_token"), "falta o token do Chatwoot"),
+        "scanner": (tem("chatwoot_token"), "falta o token do Chatwoot"),
+        "meta_whatsapp": (tem("meta_token"), "falta o token da Meta"),
+        "instagram": (tem("meta_token") or tem("meta_ads_token"), "falta o token da Meta"),
+        "social": (tem("meta_token") or tem("meta_ads_token"), "falta o token da Meta"),
+        "email": (email_zoho.configurado(), "faltam as chaves da API do Zoho"),
+        "prospect": (True, ""),
+        "radar_ai": (plat or tem("anthropic_key"), "falta uma IA (plat ou Anthropic)"),
+        "anthropic": (tem("anthropic_key"), "falta a chave da Anthropic"),
+        "elevenlabs": (tem("elevenlabs_key"), "falta a chave da ElevenLabs"),
+        "polimata": (tem("polimata_token"), "falta o token do Polímata"),
+        "twenty": (tem("twenty_key"), "falta a chave do Twenty"),
+    }
+
+
+class LigarIn(BaseModel):
+    confirmo: bool
+
+
+@router.post("/w/{ws_slug}/inicio/ligar-tudo")
+def ligar_tudo(body: LigarIn, sc: Scope = Depends(scoped("fronts.write"))) -> dict:
+    """O dono liga de uma vez as integrações que já têm chave. Não solta kill switch e não aprova nada:
+    cada mensagem, e-mail, post ou ligação continua esperando o Aprovar na fila."""
+    from fastapi import HTTPException
+    if not body.confirmo:
+        raise HTTPException(422, "confirme para ligar")
+    if sc.ws.is_demo:
+        raise HTTPException(409, "workspace demo não liga integrações")
+    req = _requisitos(get_settings())
+    ligadas, faltam, ja = [], [], []
+    for r in sc.db.scalars(select(IntegrationSetting).where(IntegrationSetting.workspace_id == sc.ws.id)):
+        ok, falta = req.get(r.integration, (False, "integração sem requisito conhecido: ligue na tela de Integrações"))
+        if r.mode == "on":
+            ja.append(r.integration)
+        elif ok:
+            antes, r.mode = r.mode, "on"
+            audit(sc.db, sc.user.email, "integration.mode", workspace_id=sc.ws.id, target=r.integration,
+                  detail={"before": antes, "after": "on", "reason": "Ligar tudo (Começar o dia), confirmado pelo dono"})
+            ligadas.append(r.integration)
+        else:
+            faltam.append({"integracao": r.integration, "motivo": falta})
+    travas = [f"{k.scope}: {k.value}" for k in sc.db.scalars(select(KillSwitchRow).where(
+        KillSwitchRow.workspace_id == sc.ws.id, KillSwitchRow.released_at.is_(None)))]
+    sc.db.commit()
+    return {"ligadas": ligadas, "ja_ligadas": ja, "faltam": faltam, "kill_switches_ativos": travas}
