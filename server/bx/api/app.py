@@ -20,7 +20,7 @@ from bx.api.screening import router as screening_router
 from bx.api.ia_geral import router as ia_geral_router
 from bx.api.deps import Scope, scoped
 from bx.api.routes import router
-from bx.auth.core import COOKIE, audit, user_for_token
+from bx.auth.core import COOKIE, audit, renovar, user_for_token
 from bx.plays.engine import PlayBusy, run_play
 from bx.plays.registry import PLAYS, SqlPlayStore
 from bx.settings import get_settings
@@ -39,6 +39,15 @@ def _sessao_valida(token: str | None) -> bool:
         return user_for_token(db, token) is not None
 
 
+def _renovar(token: str, horas: int) -> int:
+    from bx.db.session import factory
+    with factory()() as db:
+        seg = renovar(db, token, horas)
+        if seg:
+            db.commit()
+        return seg
+
+
 def create_app() -> FastAPI:
     s = get_settings()
     app = FastAPI(title="Binary XZ — plataforma unificada", version="0.1.0",
@@ -47,9 +56,11 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def guard(request: Request, call_next):
         tam = int(request.headers.get("content-length") or 0)
-        if tam > MAX_BODY and not (tam <= MAX_ARQUIVO and ROTAS_DE_ARQUIVO.fullmatch(request.url.path)
-                                   and await run_in_threadpool(_sessao_valida, request.cookies.get(COOKIE))):
-            return JSONResponse({"detail": "corpo grande demais"}, status_code=413)
+        if tam > MAX_BODY:
+            if tam > MAX_ARQUIVO or not ROTAS_DE_ARQUIVO.fullmatch(request.url.path):
+                return JSONResponse({"detail": "corpo grande demais"}, status_code=413)
+            if not await run_in_threadpool(_sessao_valida, request.cookies.get(COOKIE)):
+                return JSONResponse({"detail": "não autenticado"}, status_code=401)
         resp = await call_next(request)
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("X-Frame-Options", "DENY")
@@ -59,6 +70,14 @@ def create_app() -> FastAPI:
                                 "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
         if request.url.path.startswith("/api/"):
             resp.headers.setdefault("Cache-Control", "no-store")
+            tok = request.cookies.get(COOKIE)
+            if tok and resp.status_code < 400 and not request.url.path.startswith("/api/auth/"):
+                try:
+                    seg = await run_in_threadpool(_renovar, tok, s.session_hours)
+                except Exception:
+                    seg = 0     # renovar é conforto: nunca derruba a resposta
+                if seg:
+                    resp.set_cookie(COOKIE, tok, httponly=True, secure=s.cookie_secure, samesite="strict", max_age=seg, path="/")
         return resp
 
     app.include_router(router)

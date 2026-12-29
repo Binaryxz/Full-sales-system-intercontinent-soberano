@@ -2,6 +2,8 @@
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
+    // sessão venceu no meio do uso: a App volta para o login em vez de deixar a tela parada
+    if (status === 401) window.dispatchEvent(new Event("bx:sem-sessao"));
   }
 }
 

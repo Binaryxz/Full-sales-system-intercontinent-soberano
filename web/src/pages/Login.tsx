@@ -3,7 +3,7 @@ import { api, ApiError } from "../api";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
 
-export default function Login({ onDone }: { onDone: () => void }) {
+export default function Login({ onDone, vencida }: { onDone: () => void; vencida?: boolean }) {
   const { t } = useI18n();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -38,6 +38,7 @@ export default function Login({ onDone }: { onDone: () => void }) {
           {t("password")}
           <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         </label>
+        {vencida && !err && <div className="notice" role="status">Sua sessão venceu. Entre de novo para continuar de onde parou.</div>}
         {err && <div className="notice bad" role="alert">{err}</div>}
         <div><button className="btn" disabled={busy}>{t("login")} <Icon name="arrow" size={16} /></button></div>
       </form>

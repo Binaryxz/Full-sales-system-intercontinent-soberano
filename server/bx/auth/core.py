@@ -111,6 +111,24 @@ def user_for_token(db: Db, token: str | None) -> User | None:
     return u if u and u.is_active else None
 
 
+MAX_SESSAO_DIAS = 7   # mesmo em uso contínuo, pede a senha de novo depois disso
+
+
+def renovar(db: Db, token: str | None, hours: int) -> int:
+    """Sessão em uso não vence no meio do trabalho: passada metade do prazo, vale mais `hours` a partir de agora, até
+    MAX_SESSAO_DIAS desde o login. Devolve os segundos de validade se renovou, 0 se não. Vencida ou revogada não volta."""
+    now = datetime.now(timezone.utc)
+    s = db.scalar(select(Session).where(Session.token_hash == token_hash(token), Session.revoked_at.is_(None),
+                                        Session.expires_at > now)) if token else None
+    if s is None or s.expires_at - now > timedelta(hours=hours) / 2:
+        return 0
+    novo = min(now + timedelta(hours=hours), s.created_at + timedelta(days=MAX_SESSAO_DIAS))
+    if novo <= s.expires_at:
+        return 0
+    s.expires_at = novo
+    return int((novo - now).total_seconds())
+
+
 def logout(db: Db, token: str | None) -> None:
     if token:
         s = db.scalar(select(Session).where(Session.token_hash == token_hash(token)))

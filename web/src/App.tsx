@@ -37,13 +37,20 @@ export function useWs() {
 
 export default function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
+  const [vencida, setVencida] = useState(false);
   const load = () => api<Me>("/me").then(setMe).catch(() => setMe(null));
   useEffect(() => {
     load();
+    // um 401 pode vir de outro serviço (ex.: chave da IA): só volta ao login se a sessão daqui venceu mesmo
+    const conferir = () => fetch("/api/me", { credentials: "same-origin" }).then((r) => {
+      if (r.status === 401) setMe((m) => { if (m) setVencida(true); return null; });
+    }).catch(() => {});
+    window.addEventListener("bx:sem-sessao", conferir);
+    return () => window.removeEventListener("bx:sem-sessao", conferir);
   }, []);
   const { t } = useI18n();
   if (me === undefined) return <div className="login"><div className="muted">{t("loading")}</div></div>;
-  if (me === null) return <Login onDone={load} />;
+  if (me === null) return <Login vencida={vencida} onDone={() => { setVencida(false); load(); }} />;
   const first = me.workspaces[0]?.slug;
   return (
     <Session.Provider value={{ me, refresh: load }}>

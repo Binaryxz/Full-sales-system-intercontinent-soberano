@@ -91,4 +91,31 @@ def test_arquivo_grande_passa_so_logado_e_so_nas_rotas_de_arquivo(app_client):  
     assert d.post("/api/w/binary/verticais/fintech/importar", files={"arquivos": ("h.txt", grande, "text/plain")}, headers=H).status_code != 413
     assert d.post("/api/w/binary/verticais/pacote", content=grande, headers=H).status_code == 413
     d.cookies.clear()
-    assert d.post("/api/importar-tudo", files=arq, headers=H).status_code == 413
+    assert d.post("/api/importar-tudo", files=arq, headers=H).status_code == 401
+
+
+def test_sessao_em_uso_renova_mas_vencida_nao_volta(app_client):  # noqa: F811
+    from datetime import datetime, timedelta, timezone
+    from bx.auth.core import COOKIE, token_hash
+    from bx.db.models import Session
+    from bx.db.session import factory
+    d = login(app_client, "diretor@binaryxz.com")
+    tok = d.cookies.get(COOKIE)
+
+    def ajustar(**kw):
+        with factory()() as db:
+            s = db.scalar(select(Session).where(Session.token_hash == token_hash(tok)))
+            for k, v in kw.items():
+                setattr(s, k, v)
+            db.commit()
+            return s.expires_at
+    agora = datetime.now(timezone.utc)
+    assert "set-cookie" not in d.get("/api/me").headers                      # recém-logado: nada a renovar
+    ajustar(expires_at=agora + timedelta(hours=1))
+    ck = d.get("/api/me").headers["set-cookie"].lower()
+    assert "httponly" in ck and "samesite=strict" in ck
+    assert ajustar() > agora + timedelta(hours=11)
+    ajustar(created_at=agora - timedelta(days=7), expires_at=agora + timedelta(hours=1))
+    assert "set-cookie" not in d.get("/api/me").headers                      # teto de 7 dias desde o login
+    ajustar(created_at=agora, expires_at=agora - timedelta(minutes=1))
+    assert d.get("/api/me").status_code == 401 and d.get("/api/me").status_code == 401
