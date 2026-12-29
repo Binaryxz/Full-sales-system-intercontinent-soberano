@@ -4,11 +4,15 @@ import { useWs } from "../App";
 import { useI18n } from "../i18n";
 import { Async, Badge, ErrorBox, Page, useApi } from "../ui";
 
-type Icp = { limiar: number; capital_maximo: number | null; max_funcionarios: number | null; ufs: string[]; buscar_decisor: boolean; lote_enriquecimento: number };
+type Setor = "fintech" | "agro" | "retail";
+type Perfil = { nome: string; icp: Icp; fonte: string; abordagem: string; palavras_chave: string[]; excluir: string[];
+  cnaes: { codigo: string; peso: number; descricao: string }[] };
+type Icp = { limiar: number; capital_maximo: number | null; capital_minimo?: number | null; max_funcionarios: number | null; ufs: string[]; buscar_decisor: boolean; lote_enriquecimento: number };
 type Visao = { modo: string; icp: Icp; busca_configurada: boolean; cnaes: { codigo: string; peso: number; descricao: string }[]; peso_total: number;
   palavras_chave: string[]; resumo: { por_estagio: Record<string, number>; por_uf: { uf: string; n: number }[]; suprimidos: number; pendentes_enriquecimento: number; total: number };
-  lotes: { id: number; fonte: string; referencia: string | null; stats: Record<string, number>; por: string; em: string }[] };
-type Lead = { id: string; cnpj: string; razao_social: string; nome_fantasia: string | null; uf: string | null; municipio: string | null; capital_social: number | null;
+  verticais: Record<Setor, Perfil>; por_vertical: Record<string, Record<string, number>>;
+  lotes: { id: number; vertical?: string; fonte: string; referencia: string | null; stats: Record<string, number>; por: string; em: string }[] };
+type Lead = { id: string; vertical: string; cnpj: string; razao_social: string; nome_fantasia: string | null; uf: string | null; municipio: string | null; capital_social: number | null;
   match_cnae: number; motivo_match: string; palavra_chave: string | null; score: number; stage: string; decisor: string | null; decisor_qualificacao: string | null;
   telefone: string | null; email: string | null; suprimido: boolean; enriquecido: boolean; site: string | null; confianca: string | null };
 type Detalhe = Lead & { score_reasons: string[]; cnaes_alvo: { codigo: string; peso: number; descricao: string }[]; telefones: { bruto: string; status: string; tipo: string | null; e164: string | null; nove_adicionado: boolean }[];
@@ -31,14 +35,15 @@ export default function Prospect() {
   const [err, setErr] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
   const [icp, setIcp] = useState(false);
-  const qs = new URLSearchParams({ limite: "50", pagina: String(pagina), ...(stage ? { stage } : {}), ...(busca ? { q: busca } : {}) });
+  const [setor, setSetor] = useState<Setor>("fintech");
+  const qs = new URLSearchParams({ limite: "50", pagina: String(pagina), vertical: setor, ...(stage ? { stage } : {}), ...(busca ? { q: busca } : {}) });
   const leads = useApi<{ total: number; itens: Lead[] }>(`/w/${slug}/prospect/leads?${qs}`);
   const escreve = can("prospect.write");
   async function importar(f: File | undefined) {
     if (!f) return;
     setBusy(true); setErr(null); setMsg(null);
     try {
-      const r = await upload<{ stats: Record<string, number> }>(`/w/${slug}/prospect/importar`, { arquivo: f, referencia: f.name });
+      const r = await upload<{ stats: Record<string, number> }>(`/w/${slug}/prospect/importar`, { arquivo: f, referencia: f.name, vertical: setor });
       const s = r.stats;
       setMsg(`${s.linhas_arquivo} linhas · ${s.fora_do_icp} fora do ICP · ${s.novos} novos · ${s.atualizados} atualizados · ${s.tel_validos} telefones válidos (${s.nove_adicionado} com 9º dígito corrigido) · ${s.suprimidos} em supressão.`);
       q.reload(); leads.reload();
@@ -47,7 +52,7 @@ export default function Prospect() {
   async function enriquecer() {
     setBusy(true); setErr(null); setMsg(null);
     try {
-      const r = await api<{ modo: string; pendentes: number; enriquecidos: number; nota?: string; descartados_porte?: number }>(`/w/${slug}/prospect/enriquecer`, { method: "POST", body: {} });
+      const r = await api<{ modo: string; pendentes: number; enriquecidos: number; nota?: string; descartados_porte?: number }>(`/w/${slug}/prospect/enriquecer`, { method: "POST", body: { vertical: setor } });
       setMsg(r.nota ?? `${r.enriquecidos} leads enriquecidos${r.descartados_porte ? `, ${r.descartados_porte} descartados por porte` : ""}.`);
       q.reload(); leads.reload();
     } catch (e) { setErr(e as ApiError); } finally { setBusy(false); }
@@ -67,18 +72,28 @@ export default function Prospect() {
       <Async q={q}>
         {(v) => (
           <>
+            <div className="row" role="tablist" aria-label="Setor" style={{ gap: 8, marginBottom: 12 }}>
+              {(["fintech", "agro", "retail"] as Setor[]).map((x) => (
+                <button key={x} role="tab" aria-selected={setor === x} className={`btn sm ${setor === x ? "" : "ghost"}`}
+                  onClick={() => { setSetor(x); setPagina(1); setStage(""); setIcp(false); }}>
+                  {v.verticais?.[x]?.nome ?? x} · {(v.por_vertical?.[x]?.total ?? 0).toLocaleString()}
+                </button>))}
+            </div>
+            {setor !== "fintech" && v.verticais?.[setor] && (
+              <div className="notice" style={{ marginBottom: 12 }}><strong>Regras do {v.verticais[setor].nome}:</strong> {v.verticais[setor].abordagem}</div>)}
             <div className="grid" style={{ marginBottom: 16 }}>
               {ESTAGIOS.map((s) => (
                 <button key={s} className="card tight" style={{ textAlign: "left", cursor: "pointer", outline: stage === s ? "2px solid var(--mint)" : undefined }}
                   aria-pressed={stage === s} onClick={() => { setPagina(1); setStage(stage === s ? "" : s); }}>
-                  <div className="eyebrow">{s}</div><strong>{(v.resumo.por_estagio[s] ?? 0).toLocaleString()}</strong>
+                  <div className="eyebrow">{s}</div><strong>{((setor === "fintech" && !v.por_vertical ? v.resumo.por_estagio[s] : v.por_vertical?.[setor]?.[s]) ?? 0).toLocaleString()}</strong>
                 </button>
               ))}
               <div className="card tight"><div className="eyebrow">Enriquecimento</div><strong><Badge v={v.modo} kind={v.modo === "on" ? "ok" : v.modo === "off" ? "muted" : "warn"} /></strong>
                 <div className="small muted">{v.resumo.pendentes_enriquecimento} na fila · busca {v.busca_configurada ? "configurada" : "sem chave (BX_BRAVE_KEY)"} · {v.resumo.suprimidos} suprimidos</div></div>
             </div>
-            <div className="small muted" style={{ marginBottom: 8 }}>ICP: CNAEs alvo ≥ {Math.round(v.icp.limiar * 100)}% do peso ({v.peso_total} pontos) ou palavra-chave de fintech · capital até {brl(v.icp.capital_maximo)} · até {v.icp.max_funcionarios ?? "∞"} funcionários{v.icp.ufs.length ? ` · UFs ${v.icp.ufs.join(", ")}` : ""}. Sem CPF, sem data broker e sem checagem não oficial de WhatsApp.</div>
-            {icp && <IcpForm v={v} fechar={() => { setIcp(false); q.reload(); }} />}
+            {(() => { const p = v.verticais?.[setor]; const i = p?.icp ?? v.icp; const peso = p ? p.cnaes.reduce((a, c) => a + c.peso, 0) : v.peso_total;
+              return <div className="small muted" style={{ marginBottom: 8 }}>ICP {p?.nome ?? ""}: {p?.cnaes.length ?? v.cnaes.length} CNAEs alvo ≥ {Math.round(i.limiar * 100)}% do peso ({peso} pontos) ou palavra-chave do setor{i.capital_minimo ? ` · capital a partir de ${brl(i.capital_minimo)}` : ""}{i.capital_maximo != null ? ` · capital até ${brl(i.capital_maximo)}` : ""} · até {i.max_funcionarios ?? "∞"} funcionários{i.ufs.length ? ` · UFs ${i.ufs.join(", ")}` : ""}. Sem CPF, sem data broker e sem checagem não oficial de WhatsApp.</div>; })()}
+            {icp && <IcpForm v={v} setor={setor} fechar={() => { setIcp(false); q.reload(); }} />}
           </>
         )}
       </Async>
@@ -114,14 +129,16 @@ export default function Prospect() {
   );
 }
 
-function IcpForm({ v, fechar }: { v: Visao; fechar: () => void }) {
+function IcpForm({ v, setor, fechar }: { v: Visao; setor: Setor; fechar: () => void }) {
   const { slug, can } = useWs();
-  const [f, setF] = useState({ ...v.icp, ufs: v.icp.ufs.join(",") });
+  const perfil = v.verticais?.[setor];
+  const base = perfil?.icp ?? v.icp;
+  const [f, setF] = useState({ ...base, capital_minimo: base.capital_minimo ?? null, ufs: base.ufs.join(",") });
   const [err, setErr] = useState<ApiError | null>(null);
   async function salvar() {
     setErr(null);
     try {
-      await api(`/w/${slug}/prospect/icp`, { method: "PUT", body: { ...f, limiar: Number(f.limiar), capital_maximo: f.capital_maximo === null || String(f.capital_maximo) === "" ? null : Number(f.capital_maximo),
+      await api(`/w/${slug}/prospect/icp`, { method: "PUT", body: { ...f, vertical: setor, capital_minimo: f.capital_minimo === null || String(f.capital_minimo) === "" ? null : Number(f.capital_minimo), limiar: Number(f.limiar), capital_maximo: f.capital_maximo === null || String(f.capital_maximo) === "" ? null : Number(f.capital_maximo),
         max_funcionarios: f.max_funcionarios === null || String(f.max_funcionarios) === "" ? null : Number(f.max_funcionarios), lote_enriquecimento: Number(f.lote_enriquecimento),
         ufs: f.ufs.split(",").map((s) => s.trim()).filter(Boolean) } });
       fechar();
@@ -129,18 +146,20 @@ function IcpForm({ v, fechar }: { v: Visao; fechar: () => void }) {
   }
   return (
     <div className="card" style={{ marginBottom: 12 }}>
-      <h3>ICP da prospecção</h3>
+      <h3>ICP da prospecção · {perfil?.nome ?? "Fintech OS"}</h3>
       <div className="grid">
         <label className="small">Limiar de aderência CNAE (0,35 = 35%)<input type="number" step="0.05" min="0.05" max="1" value={f.limiar} onChange={(e) => setF({ ...f, limiar: Number(e.target.value) })} /></label>
+        {setor !== "fintech" && <label className="small">Capital social mínimo (R$)<input type="number" value={f.capital_minimo ?? ""} onChange={(e) => setF({ ...f, capital_minimo: e.target.value === "" ? null : Number(e.target.value) })} /></label>}
         <label className="small">Capital social máximo (R$)<input type="number" value={f.capital_maximo ?? ""} onChange={(e) => setF({ ...f, capital_maximo: e.target.value === "" ? null : Number(e.target.value) })} /></label>
         <label className="small">Máx. funcionários (LinkedIn)<input type="number" value={f.max_funcionarios ?? ""} onChange={(e) => setF({ ...f, max_funcionarios: e.target.value === "" ? null : Number(e.target.value) })} /></label>
         <label className="small">UFs (vazio = Brasil todo)<input value={f.ufs} onChange={(e) => setF({ ...f, ufs: e.target.value })} placeholder="SP,RJ,MG" /></label>
         <label className="small">Lote de enriquecimento<input type="number" min="1" max="200" value={f.lote_enriquecimento} onChange={(e) => setF({ ...f, lote_enriquecimento: Number(e.target.value) })} /></label>
         <label className="small"><input type="checkbox" checked={f.buscar_decisor} onChange={(e) => setF({ ...f, buscar_decisor: e.target.checked })} /> buscar LinkedIn do decisor</label>
       </div>
-      <details className="small"><summary>CNAEs alvo e pesos ({v.peso_total} pontos)</summary>
-        <ul>{v.cnaes.map((c) => <li key={c.codigo}>{c.codigo} · peso {c.peso} · {c.descricao}</li>)}</ul>
-        <div className="muted">Palavras-chave: {v.palavras_chave.join(", ")}</div>
+      <details className="small"><summary>CNAEs alvo e pesos ({(perfil?.cnaes ?? v.cnaes).reduce((a, c) => a + c.peso, 0)} pontos)</summary>
+        <ul>{(perfil?.cnaes ?? v.cnaes).map((c) => <li key={c.codigo}>{c.codigo} · peso {c.peso} · {c.descricao}</li>)}</ul>
+        <div className="muted">Palavras-chave: {(perfil?.palavras_chave ?? v.palavras_chave).join(", ")}</div>
+        {perfil?.excluir?.length ? <div className="muted">Fora do ICP: {perfil.excluir.join(", ")}</div> : null}
       </details>
       {err && <ErrorBox e={err} />}
       <div className="row" style={{ gap: 8 }}>

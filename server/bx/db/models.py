@@ -545,6 +545,7 @@ class ProspectLead(Base):
     workspace_id: Mapped[uuid.UUID] = _ws()
     batch_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("prospect_batch.id", ondelete="SET NULL"))
     cnpj: Mapped[str] = mapped_column(String(14), nullable=False)
+    vertical: Mapped[str] = mapped_column(String(20), nullable=False, default="fintech", server_default="fintech")
     razao_social: Mapped[str] = mapped_column(String(255), nullable=False)
     nome_fantasia: Mapped[str | None] = mapped_column(String(255))
     uf: Mapped[str | None] = mapped_column(String(2))

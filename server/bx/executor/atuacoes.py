@@ -192,6 +192,42 @@ ATUACOES: list[dict] = [
         "metas": [_m("leads_enriquecidos", 25, origem="ICP lote_enriquecimento 25")],
     },
     {
+        "id": "prospeccao_agro", "workspace": "binary", "nome": "Prospecção Agro OS (cooperativas, revendas, tradings)", "fuso": SP,
+        "repos": ["docs/prospeccao-fintech (mesma esteira)"], "rotinas": ["prospeccao_agro"],
+        "ferramentas": ["Receita Federal (CNAEs do agro: atacado de grãos, insumos, armazéns gerais, FIAGRO)",
+                        "Brave Search (enriquecimento com fonte)", "Binary plat (juiz opcional e rascunho)"],
+        "credenciais": [{"nome": "BX_BRAVE_KEY", "onde": "plataforma"}],
+        "tetos": {"enriquecer_prospeccao": 120},
+        "tarefas": [
+            _t("enriquecer", "enriquecer_prospeccao", 20, horarios=["08:20"], vertical="agro",
+               regra="só Brasil; capital ≥ R$ 500 mil; 5+ anos; cooperativa, revenda, trading, armazém ou agtech; "
+                     "decisor de crédito/financeiro; nada de abordagem em pico de plantio/colheita da região"),
+            _t("medir", "medir_metas", horarios=["18:05"]),
+        ],
+        "metas": [
+            _m("leads_enriquecidos", 20, origem="ICP Agro OS: lote diário inicial (ajuste na tela)"),
+            _m("reunioes", 1, periodo="semana", origem="vertical Agro OS: 1 reunião/semana"),
+        ],
+    },
+    {
+        "id": "prospeccao_retail", "workspace": "binary", "nome": "Prospecção Retail OS (varejo omnichannel e parceiros)", "fuso": SP,
+        "repos": ["docs/prospeccao-fintech (mesma esteira)"], "rotinas": ["prospeccao_retail"],
+        "ferramentas": ["Receita Federal (CNAEs do varejo e de integradores/agências de e-commerce)",
+                        "Brave Search (enriquecimento: site, loja online, marketplace)", "Binary plat (juiz opcional e rascunho)"],
+        "credenciais": [{"nome": "BX_BRAVE_KEY", "onde": "plataforma"}],
+        "tetos": {"enriquecer_prospeccao": 120},
+        "tarefas": [
+            _t("enriquecer", "enriquecer_prospeccao", 20, horarios=["08:25"], vertical="retail",
+               regra="parceiros primeiro (agência/integrador = proposta de parceria); varejista só com canal digital ativo; "
+                     "capital R$ 50 mil a R$ 20 mi; evitar Black Friday, Natal e Dia das Mães"),
+            _t("medir", "medir_metas", horarios=["18:08"]),
+        ],
+        "metas": [
+            _m("leads_enriquecidos", 20, origem="ICP Retail OS: lote diário inicial (ajuste na tela)"),
+            _m("parceiros_novos", 2, periodo="mes", origem="vertical Retail OS: priorizar parceiros/agências"),
+        ],
+    },
+    {
         "id": "audit_ads", "workspace": "binary", "nome": "Auditoria de tráfego pago", "fuso": SP,
         "repos": ["agent_audit_ads"], "rotinas": ["audit_ads"],
         "ferramentas": ["Meta Ads API", "Apify/SerpAPI (concorrentes, 28+ dias)", "Chatwoot ([COD:A07])", "Twenty", "Binary plat (IA_URL)"],

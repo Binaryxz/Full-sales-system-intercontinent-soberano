@@ -13,7 +13,10 @@ from bx.api.deps import Scope, scoped
 from bx.auth.core import audit
 from bx.db.models import ProspectBatch, ProspectLead
 from bx.prospect import cnpj as C
+from bx.prospect import perfis as P
 from bx.prospect import service as S
+
+Vert = Literal["fintech", "agro", "retail"]
 from bx.settings import get_settings
 
 router = APIRouter(prefix="/api")
@@ -44,15 +47,16 @@ def _lead(sc: Scope, lid: str) -> ProspectLead:
 
 
 def _out(l: ProspectLead, full: bool = False) -> dict:
-    d = {"id": str(l.id), "cnpj": l.cnpj, "razao_social": l.razao_social, "nome_fantasia": l.nome_fantasia,
+    d = {"id": str(l.id), "vertical": l.vertical, "cnpj": l.cnpj, "razao_social": l.razao_social, "nome_fantasia": l.nome_fantasia,
          "uf": l.uf, "municipio": l.municipio, "capital_social": l.capital_social, "match_cnae": l.match_cnae,
          "motivo_match": l.motivo_match, "palavra_chave": l.palavra_chave, "score": l.score, "stage": l.stage,
          "decisor": l.decisor_nome, "decisor_qualificacao": l.decisor_qualificacao, "telefone": l.phone_e164,
          "email": l.email, "suprimido": l.suppressed, "enriquecido": l.enriched_at is not None,
          "site": (l.enrichment or {}).get("site_oficial"), "confianca": (l.enrichment or {}).get("confianca")}
     if full:
-        d |= {"score_reasons": l.score_reasons, "cnaes_alvo": [{"codigo": c, "peso": C.CNAES_ALVO.get(c, (0, ""))[0],
-                                                                "descricao": C.CNAES_ALVO.get(c, (0, ""))[1]} for c in l.cnaes_alvo],
+        tab = P.perfil(l.vertical)["cnaes"]
+        d |= {"score_reasons": l.score_reasons, "cnaes_alvo": [{"codigo": c, "peso": tab.get(c, (0, ""))[0],
+                                                                "descricao": tab.get(c, (0, ""))[1]} for c in l.cnaes_alvo],
               "cnae_principal": l.cnae_principal, "inicio_atividade": l.inicio_atividade, "telefones": l.phones,
               "enrichment": l.enrichment, "discard_reason": l.discard_reason, "decided_by": l.decided_by,
               "decided_at": l.decided_at.isoformat() if l.decided_at else None,
@@ -67,13 +71,20 @@ def overview(sc: Scope = Depends(scoped("prospect.read"))):
     return {"modo": S.mode(sc.db, sc.ws), "icp": S.icp(sc.db, sc.ws), "busca_configurada": search_factory() is not None,
             "cnaes": [{"codigo": c, "peso": p, "descricao": d} for c, (p, d) in C.CNAES_ALVO.items()],
             "peso_total": C.PESO_TOTAL, "palavras_chave": C.PALAVRAS_CHAVE, "resumo": S.resumo(sc.db, sc.ws),
-            "lotes": [{"id": b.id, "fonte": b.source, "referencia": b.reference, "stats": b.stats, "por": b.created_by,
+            "verticais": {v: {"nome": p["nome"], "icp": S.icp(sc.db, sc.ws, v), "fonte": p["fonte"],
+                              "abordagem": p["nota_abordagem"], "palavras_chave": p["palavras"], "excluir": p["excluir"],
+                              "cnaes": [{"codigo": c, "peso": w, "descricao": d} for c, (w, d) in p["cnaes"].items()]}
+                          for v, p in P.PERFIS.items()},
+            "por_vertical": S.por_vertical(sc.db, sc.ws),
+            "lotes": [{"id": b.id, "vertical": (b.params or {}).get("vertical", "fintech"), "fonte": b.source, "referencia": b.reference, "stats": b.stats, "por": b.created_by,
                        "em": b.created_at.isoformat()} for b in lotes]}
 
 
 class IcpIn(BaseModel):
+    vertical: Vert = "fintech"
     limiar: float = Field(ge=0.05, le=1)
     capital_maximo: float | None = Field(default=None, ge=0)
+    capital_minimo: float | None = Field(default=None, ge=0)
     max_funcionarios: int | None = Field(default=None, ge=1, le=100000)
     ufs: list[str] = Field(default_factory=list, max_length=27)
     buscar_decisor: bool = True
@@ -83,15 +94,22 @@ class IcpIn(BaseModel):
 @router.put("/w/{ws_slug}/prospect/icp")
 def salvar_icp(body: IcpIn, sc: Scope = Depends(scoped("prospect.write"))):
     row = S.setting(sc.db, sc.ws)
-    antes = (row.config or {}).get("icp")
-    row.config = {**(row.config or {}), "icp": body.model_dump() | {"ufs": [u.upper()[:2] for u in body.ufs]}}
-    audit(sc.db, sc.user.email, "prospect.icp", workspace_id=sc.ws.id, detail={"antes": antes, "depois": row.config["icp"]})
-    return S.icp(sc.db, sc.ws)
+    novo = body.model_dump(exclude={"vertical"}) | {"ufs": [u.upper()[:2] for u in body.ufs]}
+    if body.vertical == "fintech":
+        antes = (row.config or {}).get("icp")
+        row.config = {**(row.config or {}), "icp": novo}
+    else:
+        pv = dict((row.config or {}).get("icp_vertical") or {})
+        antes = pv.get(body.vertical)
+        pv[body.vertical] = novo
+        row.config = {**(row.config or {}), "icp_vertical": pv}
+    audit(sc.db, sc.user.email, "prospect.icp", workspace_id=sc.ws.id, target=body.vertical, detail={"antes": antes, "depois": novo})
+    return S.icp(sc.db, sc.ws, body.vertical)
 
 
 @router.post("/w/{ws_slug}/prospect/importar")
 async def importar(arquivo: UploadFile = File(...), referencia: str | None = Form(default=None),
-                   sc: Scope = Depends(scoped("prospect.write"))):
+                   vertical: Vert = Form(default="fintech"), sc: Scope = Depends(scoped("prospect.write"))):
     """CSV no formato leads_com_socios.csv (saída de filtro_cnae.sql + join ou de filtrar_cnpjs_local.py).
     A regra do ICP é reaplicada aqui (limiar, palavra-chave, teto de capital) para não confiar no arquivo."""
     bruto = await arquivo.read(MAX_CSV + 1)
@@ -101,21 +119,20 @@ async def importar(arquivo: UploadFile = File(...), referencia: str | None = For
         texto = bruto.decode("utf-8-sig")
     except UnicodeDecodeError:
         texto = bruto.decode("latin-1")
-    regs = S.csv_para_registros(texto)
+    regs = S.csv_para_registros(texto, vertical)
     if not regs:
         raise HTTPException(422, "nenhuma linha com CNPJ de 14 dígitos")
-    cfg = S.icp(sc.db, sc.ws)
-    ok = [r for r in regs if (r["percentual_match_cnae"] >= cfg["limiar"] or r["palavra_chave"])
-          and (cfg["capital_maximo"] is None or (r["capital_social"] or 0) <= cfg["capital_maximo"])]
+    cfg = S.icp(sc.db, sc.ws, vertical)
+    ok = [r for r in regs if S.no_icp(r, cfg)]
     lote = S.importar(sc.db, sc.ws, ok, "csv", (referencia or arquivo.filename or "")[:300], sc.user.email,
-                      {"linhas": len(regs), "fora_do_icp": len(regs) - len(ok), **cfg})
+                      {"linhas": len(regs), "fora_do_icp": len(regs) - len(ok), **cfg}, vertical=vertical)
     lote.stats = {**lote.stats, "linhas_arquivo": len(regs), "fora_do_icp": len(regs) - len(ok)}
     audit(sc.db, sc.user.email, "prospect.importar", workspace_id=sc.ws.id, target=str(lote.id), detail=lote.stats)
     return {"lote": lote.id, "stats": lote.stats}
 
 
 @router.get("/w/{ws_slug}/prospect/leads")
-def leads(stage: str | None = None, uf: str | None = None, q: str | None = None, min_score: float | None = None,
+def leads(stage: str | None = None, uf: str | None = None, vertical: str | None = None, q: str | None = None, min_score: float | None = None,
           ordem: Literal["score", "recentes"] = "score", limite: int = 50, pagina: int = 1,
           sc: Scope = Depends(scoped("prospect.read"))):
     qy = select(ProspectLead).where(ProspectLead.workspace_id == sc.ws.id)
@@ -123,6 +140,8 @@ def leads(stage: str | None = None, uf: str | None = None, q: str | None = None,
         qy = qy.where(ProspectLead.stage == stage)
     if uf:
         qy = qy.where(ProspectLead.uf == uf.upper())
+    if vertical:
+        qy = qy.where(ProspectLead.vertical == vertical)
     if min_score is not None:
         qy = qy.where(ProspectLead.score >= min_score)
     if q:
@@ -145,6 +164,7 @@ def lead(lid: str, sc: Scope = Depends(scoped("prospect.read"))):
 class EnriquecerIn(BaseModel):
     ids: list[str] = Field(default_factory=list, max_length=200)
     limite: int | None = Field(default=None, ge=1, le=200)
+    vertical: Vert | None = None
 
 
 @router.post("/w/{ws_slug}/prospect/enriquecer")
@@ -156,7 +176,7 @@ def enriquecer(body: EnriquecerIn, sc: Scope = Depends(scoped("prospect.write"))
         except ValueError:
             raise HTTPException(422, "id inválido")
     juiz = _juiz_factory() if _juiz_factory else None
-    r = S.enriquecer(sc.db, sc.ws, search_factory, juiz=juiz, limite=body.limite, ids=ids or None)
+    r = S.enriquecer(sc.db, sc.ws, search_factory, juiz=juiz, limite=body.limite, ids=ids or None, vertical=body.vertical)
     audit(sc.db, sc.user.email, "prospect.enriquecer", workspace_id=sc.ws.id, detail=r)
     return r
 

@@ -1672,3 +1672,68 @@ def test_motor_binary_tolera_json_e_tag_errados():
     assert r.stop_reason == "tool_use" and r.content[-1].input["corpo"] == {"name": "N"}       # faltou uma chave
     r = B._resposta('<ferramenta>{"nome": "a", "argumentos": {}}<ferramenta> <ferramenta>{"nome": "b", "argumentos": {}}<ferramenta>')
     assert [b.name for b in r.content] == ["a", "b"]                                              # fechamento sem barra
+
+
+AGRO_RETAIL_CSV = """cnpj,razao_social,nome_fantasia,cnae_fiscal_principal,cnae_fiscal_secundaria,data_inicio_atividade,capital_social,uf,municipio,ddd_1,telefone_1,ddd_2,telefone_2,correio_eletronico,nome_decisor,documento_decisor,qualificacao_socio,data_entrada_sociedade
+44444444000144,COOPERATIVA AGROPECUARIA VALE VERDE,COOPVALE,4623199,"4683400,5211701",20050101,3000000,MT,9067,65,999887766,,,credito@coopvale.com.br,JOAO PRESIDENTE,***1**,16,20100101
+55555555000155,LOJA DA MARIA MODA LTDA,MARIA MODA E-COMMERCE,4781400,"4782201",20150101,400000,SP,7107,11,987650000,,,contato@mariamoda.com.br,MARIA,***2**,49,20150101
+66666666000166,PADARIA DO ZE LTDA,PADARIA,1091101,,20200101,50000,MG,4123,31,33334444,,,,,,,
+77777777000177,AGRO PEQUENO LTDA,,0161099,,20240101,20000,GO,1,62,999990000,,,,,,,
+"""
+
+
+def test_prospeccao_agro_e_retail_com_regras_do_setor(app_client):
+    d = login(app_client, "diretor@binaryxz.com")
+    ov = d.get("/api/w/binary/prospect").json()
+    assert set(ov["verticais"]) >= {"fintech", "agro", "retail"} and ov["verticais"]["agro"]["icp"]["capital_minimo"] == 500000
+    assert "cooperativa" in ov["verticais"]["agro"]["abordagem"].lower()
+    r = d.post("/api/w/binary/prospect/importar", data={"vertical": "agro"},
+               files={"arquivo": ("agro.csv", AGRO_RETAIL_CSV, "text/csv")}, headers=H)
+    assert r.status_code == 200, r.text
+    st = r.json()["stats"]
+    assert st["novos"] == 1 and st["fora_do_icp"] == 3, st          # só a cooperativa: varejo, padaria e o agro pequeno ficam fora
+    itens = d.get("/api/w/binary/prospect/leads", params={"vertical": "agro"}).json()["itens"]
+    coop = next(i for i in itens if i["cnpj"].startswith("4444"))
+    assert coop["vertical"] == "agro"
+    full = d.get(f"/api/w/binary/prospect/leads/{coop['id']}").json()
+    assert any("cooperativa" in x for x in full["score_reasons"]) and any("porte do Agro OS" in x for x in full["score_reasons"])
+    assert {c["codigo"] for c in full["cnaes_alvo"]} == {"4623199", "4683400", "5211701"}
+    r = d.post("/api/w/binary/prospect/importar", data={"vertical": "retail"},
+               files={"arquivo": ("retail.csv", AGRO_RETAIL_CSV, "text/csv")}, headers=H)
+    st = r.json()["stats"]
+    assert st["novos"] == 1, st
+    loja = next(i for i in d.get("/api/w/binary/prospect/leads", params={"vertical": "retail"}).json()["itens"])
+    full = d.get(f"/api/w/binary/prospect/leads/{loja['id']}").json()
+    assert loja["cnpj"].startswith("5555") and any("e-commerce" in x for x in full["score_reasons"])
+    assert d.get("/api/w/binary/prospect").json()["por_vertical"]["agro"]["total"] == 1
+    r = d.put("/api/w/binary/prospect/icp", json={"vertical": "agro", "limiar": 0.2, "capital_maximo": None,
+                                                   "capital_minimo": 800000, "ufs": ["mt", "go"]}, headers=H)
+    assert r.status_code == 200 and r.json()["capital_minimo"] == 800000 and r.json()["ufs"] == ["MT", "GO"]
+    assert d.get("/api/w/binary/prospect").json()["icp"]["limiar"] == 0.35        # o ICP do Fintech não mudou
+
+
+def test_frentes_novas_entram_uma_vez_nas_verticais_existentes(app_client):
+    from sqlalchemy import select
+    from bx.db.models import Vertical, Workspace
+    from bx.db.session import factory
+    from bx.verticais import service as vs
+    with factory()() as db:
+        ws = db.scalar(select(Workspace).where(Workspace.slug == "binary"))
+        v = db.scalar(select(Vertical).where(Vertical.workspace_id == ws.id, Vertical.code == "agro"))
+        if v is None:
+            vs.semear(db, ws)
+            db.commit()
+            v = db.scalar(select(Vertical).where(Vertical.workspace_id == ws.id, Vertical.code == "agro"))
+        v.atuacoes = ["social_conteudo"]                      # como estava em produção antes desta versão
+        db.commit()
+    vs.sincronizar(factory)
+    with factory()() as db:
+        v = db.scalar(select(Vertical).where(Vertical.workspace_id == ws.id, Vertical.code == "agro"))
+        assert v.atuacoes[0] == "prospeccao_agro"
+        assert "Prospecção Agro OS" in vs.rotina_atual(db, ws, "agro").texto
+        v.atuacoes = ["social_conteudo"]                      # o dono tirou: não volta
+        db.commit()
+    vs.sincronizar(factory)
+    with factory()() as db:
+        v = db.scalar(select(Vertical).where(Vertical.workspace_id == ws.id, Vertical.code == "agro"))
+        assert v.atuacoes == ["social_conteudo"]

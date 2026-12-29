@@ -69,6 +69,11 @@ def create_app() -> FastAPI:
             from bx.atendimento import aplicar_padrao
             from bx.db.session import factory
             aplicar_padrao(factory)
+            try:
+                from bx.verticais.service import sincronizar
+                sincronizar(factory)
+            except Exception as e:   # noqa: BLE001 — sincronização nunca derruba o boot
+                print(f"[boot] sincronizar verticais falhou: {type(e).__name__}: {e}"[:300], flush=True)
 
     if s.executor_heartbeat:
         @app.on_event("startup")

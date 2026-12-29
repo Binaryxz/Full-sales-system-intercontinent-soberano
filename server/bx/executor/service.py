@@ -547,7 +547,7 @@ def _legado(c: Ctx) -> tuple[str, dict]:
 def _enriquecer(c: Ctx) -> tuple[str, dict]:
     from bx.api.prospect import search_factory
     from bx.prospect.service import enriquecer
-    r = enriquecer(c.db, c.ws, search_factory, None, limite=c.qtd)
+    r = enriquecer(c.db, c.ws, search_factory, None, limite=c.qtd, vertical=c.p.get("vertical"))
     return ("executada" if r.get("modo") == "on" else "simulada"), r
 
 

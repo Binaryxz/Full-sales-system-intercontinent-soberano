@@ -47,6 +47,8 @@ def semear(db: Db, ws: Workspace, actor: str = "seed") -> dict:
             n["verticais"] += 1
         if not row.paises and v["code"] in PAISES:
             row.paises = PAISES[v["code"]]
+        for aid in NOVAS_FRENTES.get(v["code"], ()):
+            _adicionar_frente(db, ws, row, aid, actor)
         db.flush()
         for papel, (nome, prompt) in PAPEIS.items():
             if not db.scalar(select(AIAgentVersion.id).where(AIAgentVersion.workspace_id == ws.id, AIAgentVersion.vertical == v["code"],
@@ -73,6 +75,41 @@ def semear(db: Db, ws: Workspace, actor: str = "seed") -> dict:
             n["instrucoes"] += 1
     db.flush()
     return n
+
+
+# frentes criadas depois do cadastro inicial: entram uma vez nas verticais já existentes (se o dono tirar, não volta)
+NOVAS_FRENTES = {"agro": ("prospeccao_agro",), "retail": ("prospeccao_retail",)}
+
+
+def _adicionar_frente(db: Db, ws: Workspace, row: Vertical, aid: str, actor: str) -> None:
+    from bx.db.models import AuditEvent as AuditLog
+    marca = f"{row.code}:{aid}"
+    if aid in (row.atuacoes or []) or aid not in POR_ID or db.scalar(select(AuditLog.id).where(
+            AuditLog.workspace_id == ws.id, AuditLog.action == "vertical.frente_nova", AuditLog.target == marca).limit(1)):
+        return
+    row.atuacoes = [aid] + list(row.atuacoes or [])
+    for p in row.paises or []:
+        if p.get("codigo") == "BR" and aid not in (p.get("atuacoes") or []):
+            p["atuacoes"] = [aid] + list(p.get("atuacoes") or [])
+    row.paises = [dict(p) for p in (row.paises or [])]
+    atual = rotina_atual(db, ws, row.code)
+    if atual is not None:
+        a = POR_ID[aid]
+        trecho = rotina_inicial({"nome": row.nome, "atuacoes": [aid]}).split("\n", 4)[-1]
+        nova_rotina(db, ws, row.code, atual.texto.rstrip() + "\n\n" + trecho, actor, f"nova frente: {a['nome']}")
+    audit(db, actor, "vertical.frente_nova", workspace_id=ws.id, target=marca)
+
+
+def sincronizar(factory) -> None:
+    """No boot: frentes, metas, planos e instruções novos do código entram nos workspaces existentes (idempotente)."""
+    from bx.db.models import Workspace as W
+    with factory()() as db:
+        for ws in db.scalars(select(W)):
+            if not db.scalar(select(Vertical.id).where(Vertical.workspace_id == ws.id).limit(1)):
+                continue
+            ex.semear(db, ws, "sistema:boot")
+            semear(db, ws, "sistema:boot")
+        db.commit()
 
 
 def rotina_inicial(v: dict) -> str:

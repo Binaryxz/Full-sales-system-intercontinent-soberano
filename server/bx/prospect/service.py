@@ -22,6 +22,7 @@ from bx.db.models import (Account, IdentityMapping, IntegrationSetting, KillSwit
                           ProspectLead, Workspace)
 from bx.policy.suppression import key_hash, suppressed_hashes
 from bx.prospect import cnpj as C
+from bx.prospect import perfis as P
 from bx.prospect.phone import validar
 
 INTEGRATION = "prospect"
@@ -39,8 +40,15 @@ def setting(db: Db, ws: Workspace) -> IntegrationSetting:
     return row
 
 
-def icp(db: Db, ws: Workspace) -> dict:
-    return {**ICP_PADRAO, **(setting(db, ws).config or {}).get("icp", {})}
+def icp(db: Db, ws: Workspace, vertical: str | None = None) -> dict:
+    """ICP do Fintech (o original) ou de uma vertical: padrão do perfil do setor + o que o dono salvou na tela."""
+    cfg = setting(db, ws).config or {}
+    if not vertical or vertical == P.PADRAO:
+        return {**ICP_PADRAO, **cfg.get("icp", {}), "vertical": P.PADRAO}
+    p = P.perfil(vertical)
+    base = {**ICP_PADRAO, "limiar": p["limiar"], "capital_maximo": p["capital_maximo"], "capital_minimo": p["capital_minimo"],
+            "max_funcionarios": p["max_funcionarios"]}
+    return {**base, **(cfg.get("icp_vertical") or {}).get(vertical, {}), "vertical": vertical}
 
 
 def mode(db: Db, ws: Workspace) -> str:
@@ -54,6 +62,8 @@ def mode(db: Db, ws: Workspace) -> str:
 
 def pontuar(lead: ProspectLead, cfg: dict) -> tuple[float, list[str]]:
     pts, why = 0.0, []
+    perfil = P.perfil(getattr(lead, "vertical", None) or cfg.get("vertical"))
+    setor = perfil is not P.PERFIS[P.PADRAO]
 
     def add(n: float, motivo: str):
         nonlocal pts
@@ -75,17 +85,37 @@ def pontuar(lead: ProspectLead, cfg: dict) -> tuple[float, list[str]]:
     if lead.email:
         add(4, "e-mail cadastral")
     cap = lead.capital_social or 0
-    if 100_000 <= cap <= (cfg.get("capital_maximo") or 5e6):
-        add(8, "capital entre 100 mil e o teto")
-    elif cap and cap < 10_000:
-        add(-4, "capital muito baixo")
+    if not setor:
+        if 100_000 <= cap <= (cfg.get("capital_maximo") or 5e6):
+            add(8, "capital entre 100 mil e o teto")
+        elif cap and cap < 10_000:
+            add(-4, "capital muito baixo")
+    else:
+        piso, teto = cfg.get("capital_minimo") or 0, cfg.get("capital_maximo")
+        if cap and cap >= piso and (teto is None or cap <= teto):
+            add(8, f"capital dentro do porte do {perfil['nome']}")
+        elif cap and cap < piso:
+            add(-8, f"capital abaixo do porte do {perfil['nome']} ({piso:,.0f})".replace(",", "."))
+        nome = f"{lead.razao_social} {lead.nome_fantasia or ''}"
+        for k, n in perfil["bonus"].items():
+            if k in C.normaliza(nome):
+                add(n, f"'{k}' no nome ({perfil['nome']})")
+                break
+        ex = P.excluido(perfil, lead.razao_social, lead.nome_fantasia)
+        if ex:
+            add(-40, f"fora do ICP do {perfil['nome']} ('{ex}')")
+        if perfil is P.PERFIS.get("retail") and lead.enrichment and not (lead.enrichment.get("site_oficial")):
+            add(-10, "sem canal digital encontrado (Retail exige site ou marketplace)")
+    lo, hi = perfil["anos"]
     if lead.inicio_atividade and len(lead.inicio_atividade) >= 4:
         try:
             anos = date.today().year - int(lead.inicio_atividade.replace("-", "")[:4])
-            if 2 <= anos <= 12:
+            if lo <= anos <= hi:
                 add(6, f"{anos} anos de atividade")
             elif anos < 1:
                 add(-3, "empresa com menos de 1 ano")
+            elif setor and anos < lo:
+                add(-4, f"menos de {lo} anos (ICP do {perfil['nome']})")
         except ValueError:
             pass
     e = lead.enrichment or {}
@@ -103,9 +133,11 @@ def pontuar(lead: ProspectLead, cfg: dict) -> tuple[float, list[str]]:
 # ----------------------------------------------------------------------------- importação
 
 def importar(db: Db, ws: Workspace, registros: list[dict], source: str, reference: str | None, actor: str,
-             params: dict | None = None) -> ProspectBatch:
-    cfg = icp(db, ws)
-    batch = ProspectBatch(workspace_id=ws.id, source=source, reference=reference, params=params or {}, created_by=actor)
+             params: dict | None = None, vertical: str | None = None) -> ProspectBatch:
+    vertical = vertical if vertical in P.PERFIS else P.PADRAO
+    cfg = icp(db, ws, vertical)
+    batch = ProspectBatch(workspace_id=ws.id, source=source, reference=reference, params={**(params or {}), "vertical": vertical},
+                          created_by=actor)
     db.add(batch)
     db.flush()
     st = {"recebidos": len(registros), "novos": 0, "atualizados": 0, "fora_uf": 0, "suprimidos": 0,
@@ -126,6 +158,7 @@ def importar(db: Db, ws: Workspace, registros: list[dict], source: str, referenc
         else:
             st["atualizados"] += 1
         lead.batch_id = batch.id
+        lead.vertical = vertical
         lead.razao_social = (r.get("razao_social") or "")[:255] or r["cnpj"]
         lead.nome_fantasia = (r.get("nome_fantasia") or None) and r["nome_fantasia"][:255]
         lead.uf, lead.municipio = (r.get("uf") or None), (str(r.get("municipio") or "")[:80] or None)
@@ -173,23 +206,48 @@ def _supressao(db: Db, ws: Workspace, leads: list[ProspectLead]) -> None:
             l.suppressed = True
 
 
-def csv_para_registros(texto: str) -> list[dict]:
-    """CSV com cabeçalho no formato leads_com_socios.csv (BigQuery ou filtrar_cnpjs_local.py)."""
+def csv_para_registros(texto: str, vertical: str | None = None) -> list[dict]:
+    """CSV com cabeçalho no formato leads_com_socios.csv (BigQuery ou filtrar_cnpjs_local.py). Com vertical, os CNAEs e
+    as palavras-chave são os do setor (perfis.py)."""
     import tempfile
     with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=True, encoding="utf-8") as fh:
         fh.write(texto)
         fh.flush()
-        return C.de_csv(fh.name)
+        regs = C.de_csv(fh.name)
+    if vertical and vertical != P.PADRAO:
+        p = P.perfil(vertical)
+        for r in regs:
+            r["percentual_match_cnae"], r["cnaes_alvo"] = P.match_cnae(p, r.get("cnae_principal"), r.get("cnae_secundaria"))
+            r["palavra_chave"] = P.palavra_chave(p, r.get("razao_social"), r.get("nome_fantasia"))
+            r["excluido"] = P.excluido(p, r.get("razao_social"), r.get("nome_fantasia"))
+            r["motivo_match"] = "cnae" if r["percentual_match_cnae"] >= p["limiar"] else "palavra_chave"
+    return regs
+
+
+def no_icp(r: dict, cfg: dict) -> bool:
+    if r.get("excluido"):
+        return False
+    if not (r["percentual_match_cnae"] >= cfg["limiar"] or r["palavra_chave"]):
+        return False
+    cap = r.get("capital_social") or 0
+    if cfg.get("capital_maximo") is not None and cap > cfg["capital_maximo"]:
+        return False
+    if cfg.get("capital_minimo") and cap and cap < cfg["capital_minimo"] * 0.5:   # metade do piso: abaixo disso nem entra
+        return False
+    return True
 
 
 # ----------------------------------------------------------------------------- enriquecimento
 
-def enriquecer(db: Db, ws: Workspace, search_factory, juiz=None, limite: int | None = None, ids: list | None = None) -> dict:
+def enriquecer(db: Db, ws: Workspace, search_factory, juiz=None, limite: int | None = None, ids: list | None = None,
+               vertical: str | None = None) -> dict:
     """Roda o enriquecimento nos melhores leads ainda não enriquecidos. off → nada; dry_run → só diz o que buscaria."""
     m = mode(db, ws)
-    cfg = icp(db, ws)
+    cfg = icp(db, ws, vertical)
     q = select(ProspectLead).where(ProspectLead.workspace_id == ws.id, ProspectLead.stage.in_(("filtrado", "validado")),
                                    ProspectLead.suppressed.is_(False), ProspectLead.enriched_at.is_(None))
+    if vertical:
+        q = q.where(ProspectLead.vertical == vertical)
     if ids:
         q = q.where(ProspectLead.id.in_(ids))
     leads = list(db.scalars(q.order_by(ProspectLead.score.desc()).limit(limite or cfg["lote_enriquecimento"])))
@@ -217,8 +275,8 @@ def enriquecer(db: Db, ws: Workspace, search_factory, juiz=None, limite: int | N
         feitos += 1
     _supressao(db, ws, leads)
     for l in leads:
-        l.score, l.score_reasons = pontuar(l, cfg)
-    return {"modo": m, "pendentes": 0, "enriquecidos": feitos, "descartados_porte": descartados}
+        l.score, l.score_reasons = pontuar(l, icp(db, ws, l.vertical))
+    return {"modo": m, "pendentes": 0, "enriquecidos": feitos, "descartados_porte": descartados, "vertical": vertical}
 
 
 # ----------------------------------------------------------------------------- decisão humana
@@ -247,6 +305,17 @@ def aprovar(db: Db, ws: Workspace, lead: ProspectLead, actor: str) -> Account:
     lead.account_id, lead.stage = acc.id, "aprovado"
     lead.decided_by, lead.decided_at, lead.discard_reason = actor, datetime.now(timezone.utc), None
     return acc
+
+
+def por_vertical(db: Db, ws: Workspace) -> dict:
+    rows = db.execute(select(ProspectLead.vertical, ProspectLead.stage, func.count()).where(ProspectLead.workspace_id == ws.id)
+                      .group_by(ProspectLead.vertical, ProspectLead.stage)).all()
+    out: dict = {v: {"total": 0} for v in P.PERFIS}
+    for v, st, n in rows:
+        d = out.setdefault(v, {"total": 0})
+        d[st] = n
+        d["total"] += n
+    return out
 
 
 def resumo(db: Db, ws: Workspace) -> dict:

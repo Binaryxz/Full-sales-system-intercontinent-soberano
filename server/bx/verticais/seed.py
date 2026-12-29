@@ -66,7 +66,7 @@ VERTICAIS = [
             "gatilhos": ["safra/entressafra", "emissão de CPR", "busca de funding"],
             "desqualificar": ["Europa: CPR e tokenização não são abertura padrão"], "fonte": "seed do portfólio (NOTES)",
         },
-        "atuacoes": ["social_conteudo"], "chatwoot": {"caixas": [], "etiquetas": ["agro"]}, "marcas": [],
+        "atuacoes": ["prospeccao_agro", "social_conteudo"], "chatwoot": {"caixas": [], "etiquetas": ["agro"]}, "marcas": [],
         "metas": [("reunioes", 1, "semana", "min", "reuniões", "meta inicial (ajuste na tela)")],
     },
     {
@@ -84,7 +84,7 @@ VERTICAIS = [
             "gatilhos": ["abertura de loja", "entrada em marketplace"],
             "desqualificar": ["sem canal digital"], "fonte": "seed do portfólio: priorizar parceiros/agências antes de outbound",
         },
-        "atuacoes": ["social_conteudo"], "chatwoot": {"caixas": [], "etiquetas": ["retail"]}, "marcas": [],
+        "atuacoes": ["prospeccao_retail", "social_conteudo"], "chatwoot": {"caixas": [], "etiquetas": ["retail"]}, "marcas": [],
         "metas": [("parceiros_novos", 2, "mes", "min", "parceiros", "priorizar parceiros/agências")],
     },
     {
@@ -133,6 +133,12 @@ INSTRUCOES = [
     ("binary", None, "Metas sempre configuráveis pelo dono; a IA propõe, o dono aprova (ou autoriza aplicar dentro dos tetos)."),
     ("binary", None, "Não usar 'vimos seu interesse', 'recebemos sua solicitação' ou afirmar que a pessoa pediu contato."),
     ("core", None, "Core não compartilha prompts, contatos, conversas ou aprendizados identificáveis com a Binary."),
+    ("binary", "agro", "Prospecção Agro OS: só Brasil; cooperativas, revendas de insumos, tradings, armazéns e agtechs com 5+ anos e "
+                       "capital ≥ R$ 500 mil. Falar de crédito rural, CPR digital, lastro e dados de lavoura; decisor de crédito ou "
+                       "financeiro; cooperativa decide em conselho. Não abordar em pico de plantio/colheita da região."),
+    ("binary", "retail", "Prospecção Retail OS: parceiros primeiro (agências e integradores de e-commerce recebem proposta de parceria). "
+                         "Varejista só com canal digital ativo; falar de estoque entre canais, pedido, PDV e marketplace com o case "
+                         "Wineplace/Myvibes. Evitar Black Friday, Natal e Dia das Mães."),
 ]
 
 
@@ -152,8 +158,8 @@ PAISES = {
         _pais("IE", "Irlanda", "en-IE", "Europe/Dublin", "EUR", _EU, [{"conta": 8, "caixa": 101}], "_europa"),
         _pais("DE", "Alemanha", "de-DE", "Europe/Berlin", "EUR", _EU, [{"conta": 8, "caixa": 101}], "_europa"),
     ],
-    "agro": [_pais("BR", "Brasil", "pt-BR", "America/Sao_Paulo", "BRL", ["social_conteudo"])],
-    "retail": [_pais("BR", "Brasil", "pt-BR", "America/Sao_Paulo", "BRL", ["social_conteudo"])],
+    "agro": [_pais("BR", "Brasil", "pt-BR", "America/Sao_Paulo", "BRL", ["prospeccao_agro", "social_conteudo"])],
+    "retail": [_pais("BR", "Brasil", "pt-BR", "America/Sao_Paulo", "BRL", ["prospeccao_retail", "social_conteudo"])],
     "ai": [_pais("BR", "Brasil", "pt-BR", "America/Sao_Paulo", "BRL", ["social_conteudo"])],
     "core": [_pais("BR", "Brasil", "pt-BR", "America/Sao_Paulo", "BRL", ["core_outbound", "core_lista", "core_conteudo"],
                    [{"conta": 9, "caixa": 112}])],
