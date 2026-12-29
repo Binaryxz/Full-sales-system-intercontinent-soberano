@@ -99,7 +99,7 @@ def visao(sc: EScope = Depends(escopo("executor.read", "executor.read"))):
     tick = get_settings().executor_tick_s
     s = get_settings()
     configurado = {"BX_BINARY_PLAT_KEY": bool(s.binary_plat_key or __import__("bx.cofre").cofre.get("binary_plat_key")), "BX_CHATWOOT_TOKEN": bool(__import__("bx.cofre").cofre.chatwoot_token()),
-                   "BX_BRAVE_KEY": bool(s.brave_key)}
+                   "BX_BRAVE_KEY": bool(s.brave_key or __import__("bx.cofre").cofre.get("brave_key"))}
     atuacoes = []
     for a in do_workspace(ws.slug):
         p = S.plano_ativo(db, ws, a["id"])

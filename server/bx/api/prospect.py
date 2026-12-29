@@ -28,11 +28,13 @@ _juiz_factory = None
 def search_factory():
     if _search_factory:
         return _search_factory()
+    from bx import cofre
     key = get_settings().brave_key
-    if not key:
+    k = key.get_secret_value() if key else cofre.get("brave_key")
+    if not k:
         return None
     from bx.prospect.enrich import brave
-    return brave(key.get_secret_value())
+    return brave(k)
 
 
 def _lead(sc: Scope, lid: str) -> ProspectLead:

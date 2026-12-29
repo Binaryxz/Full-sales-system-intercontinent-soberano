@@ -1737,3 +1737,25 @@ def test_frentes_novas_entram_uma_vez_nas_verticais_existentes(app_client):
     with factory()() as db:
         v = db.scalar(select(Vertical).where(Vertical.workspace_id == ws.id, Vertical.code == "agro"))
         assert v.atuacoes == ["social_conteudo"]
+
+
+def test_comecar_o_dia_lista_o_que_falta(app_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("BX_COFRE", str(tmp_path / "c.json"))
+    d = login(app_client, "diretor@binaryxz.com")
+    r = d.get("/api/w/binary/inicio")
+    assert r.status_code == 200, r.text
+    j = r.json()
+    ids = {i["id"]: i for i in j["itens"]}
+    assert {"ia", "chatwoot", "whatsapp", "email", "busca", "executor", "aprovacoes", "prospeccao"} <= set(ids)
+    assert ids["email"]["estado"] == "falta" and ids["chatwoot"]["estado"] == "falta"
+    assert [i["estado"] for i in j["itens"]] == sorted((i["estado"] for i in j["itens"]), key={"falta": 0, "atencao": 1, "ok": 2}.get)
+    assert "smtp" not in r.text.lower() or "senha" in ids["email"]["detalhe"]   # só estado, nunca valor
+
+
+def test_cofre_le_smtp_do_zoho_e_ignora_linhas_vazias():
+    from bx import cofre
+    env = b"SMTP_HOST=SMTP_PORT=587\nSMTP_USER=SMTP_PASSWORD=\nSMTP_HOST=smtp.zoho.com\nSMTP_PORT=465\n" \
+          b"SMTP_USER=vendas@exemplo-bx.com\nSMTP_PASSWORD=Ab3dEf6hIj9k\nEVO_URL=COLE_AQUI\nCHATWOOT_ACCOUNT_ID=123\nCHATWOOT_ACCOUNT_ID=8\n"
+    c = cofre.candidatos("x.env", env)
+    assert c["smtp_host"] == ["smtp.zoho.com"] and c["smtp_port"][0] == "465" and c["smtp_password"] == ["Ab3dEf6hIj9k"]
+    assert "evolution_url" not in c and c["chatwoot_conta"][0] == "8"

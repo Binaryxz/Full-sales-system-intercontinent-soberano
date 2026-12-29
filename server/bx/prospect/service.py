@@ -260,7 +260,7 @@ def enriquecer(db: Db, ws: Workspace, search_factory, juiz=None, limite: int | N
                 "nota": f"{m}: buscaria até {4 * len(leads)} consultas públicas para {len(leads)} empresas; nada enviado"}
     search = search_factory()
     if search is None:
-        return {"modo": "sem_chave", "pendentes": len(leads), "enriquecidos": 0, "nota": "BX_BRAVE_KEY não configurada"}
+        return {"modo": "sem_chave", "pendentes": len(leads), "enriquecidos": 0, "nota": "sem busca na internet (chave da Brave no cofre): os leads seguem com telefone, e-mail e sócio da Receita"}
     from bx.prospect.enrich import Lead, investigar
     feitos = descartados = 0
     for l in leads:

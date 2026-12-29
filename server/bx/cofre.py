@@ -64,7 +64,14 @@ EXTRAS = [
     (("STUDIO_YT_CLIENT_ID",), "youtube_client_id", "YouTube · client ID", False),
     (("STUDIO_YT_CLIENT_SECRET",), "youtube_client_secret", "YouTube · client secret", True),
     (("OMNICHANNEL_API_TOKEN",), "omnichannel_token", "Omnichannel · token", True),
+    (("BRAVE_API_KEY", "BRAVE_KEY", "BRAVE_SEARCH_KEY"), "brave_key", "Brave Search · chave (enriquecer leads com site e LinkedIn)", True),
+    (("SMTP_HOST",), "smtp_host", "E-mail · servidor SMTP (Zoho: smtp.zoho.com)", False),
+    (("SMTP_PORT",), "smtp_port", "E-mail · porta SMTP (465 SSL ou 587 TLS)", False),
+    (("SMTP_USER", "SMTP_USERNAME"), "smtp_user", "E-mail · usuário SMTP (o endereço inteiro)", False),
+    (("SMTP_PASSWORD", "SMTP_PASS"), "smtp_password", "E-mail · senha de app do Zoho", True),
+    (("EMAIL_FROM", "SMTP_FROM"), "email_from", "E-mail · remetente", False),
 ]
+SEM_REGRA_DE_TAMANHO = {"smtp_password"}   # senha de app do Zoho tem 12 caracteres, sem número obrigatório
 for _envs, _nome, _rot, _seg in EXTRAS:
     NOMES[_nome] = _rot
     if _seg:
@@ -164,7 +171,8 @@ def candidatos(nome: str, dados: bytes) -> dict[str, list[str]]:
             nome_c = MAPA[chave]
             if any(f in valor.lower() for f in _FALSOS) or valor.startswith(("$", "<", "{")) or _OUTRA_CHAVE.match(valor) or \
                     not valor.strip(".-_*") or \
-                    "}" in valor or (nome_c in SEGREDOS and (len(valor) < 16 or not any(c.isdigit() for c in valor))):
+                    "}" in valor or (nome_c in SEGREDOS and nome_c not in SEM_REGRA_DE_TAMANHO and (len(valor) < 16 or not any(c.isdigit() for c in valor))) or \
+                    (nome_c in SEM_REGRA_DE_TAMANHO and len(valor) < 8):
                 continue
             lst = out.setdefault(MAPA[chave], [])
             if valor in lst:

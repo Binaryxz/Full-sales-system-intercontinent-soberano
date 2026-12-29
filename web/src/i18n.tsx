@@ -68,6 +68,7 @@ const D: Record<string, [string, string, string]> = {
   executor: ["Executor", "Executor", "Ausführung"],
   verticais: ["Verticais", "Verticals", "Vertikalen"],
   ia_geral: ["IA Geral", "General AI", "Allgemeine KI"],
+  inicio: ["Começar o dia", "Start the day", "Tagesstart"],
   e_verticais: ["Cada uma no seu universo", "Each in its own universe", "Jede in ihrem eigenen Universum"],
   l_verticais: ["Produto, ICP, métricas, metas, aprendizado por versão, chats, radar, conteúdo, rotina e a IA que orquestra cada vertical.", "Product, ICP, metrics, goals, learning by version, chats, radar, content, routine and the AI that runs each vertical.", "Produkt, ICP, Kennzahlen, Ziele, Lernen pro Version, Chats, Radar, Inhalte, Routine und die KI, die jede Vertikale steuert."],
   audit: ["Auditoria", "Audit", "Audit"],

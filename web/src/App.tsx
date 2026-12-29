@@ -21,6 +21,7 @@ import Rotinas from "./pages/Rotinas";
 import Executor from "./pages/Executor";
 import IAGeral from "./pages/IAGeral";
 import Verticais from "./pages/Verticais";
+import Inicio from "./pages/Inicio";
 import Audit from "./pages/Audit";
 
 type Ctx = { me: Me; refresh: () => void };
@@ -48,7 +49,7 @@ export default function App() {
     <Session.Provider value={{ me, refresh: load }}>
       <Routes>
         <Route path="/w/:ws/*" element={<Shell />} />
-        <Route path="*" element={first ? <Navigate to={`/w/${first}/verticais`} replace /> : <div className="state">{t("forbidden")}</div>} />
+        <Route path="*" element={first ? <Navigate to={`/w/${first}/inicio`} replace /> : <div className="state">{t("forbidden")}</div>} />
       </Routes>
     </Session.Provider>
   );
@@ -58,6 +59,7 @@ type Nav = { path: string; key: string; icon: IconName; perm?: string };
 // Enxuto: as verticais são a raiz (cada uma com países, chats, radar, conteúdo, rotina e IA dentro).
 // As telas antigas continuam acessíveis por link direto, mas saem do menu.
 const NAV: Nav[] = [
+  { path: "inicio", key: "inicio", icon: "check" },
   { path: "ia-geral", key: "ia_geral", icon: "sparkle", perm: "executor.write" },
   { path: "verticais", key: "verticais", icon: "layers", perm: "executor.read" },
   { path: "executor", key: "executor", icon: "play", perm: "executor.read" },
@@ -133,6 +135,7 @@ function Shell() {
       </header>
       <main>
         <Routes>
+          <Route path="inicio" element={<Inicio />} />
           <Route path="overview" element={<Overview />} />
           <Route path="fronts" element={<Fronts />} />
           <Route path="accounts" element={<Accounts />} />
@@ -152,7 +155,7 @@ function Shell() {
           <Route path="rotinas" element={<Rotinas />} />
           <Route path="integrations" element={<Integrations />} />
           <Route path="audit" element={<Audit />} />
-          <Route path="*" element={<Navigate to="verticais" replace />} />
+          <Route path="*" element={<Navigate to="inicio" replace />} />
         </Routes>
         <footer className="foot">
           <span>{t("footer")}</span>

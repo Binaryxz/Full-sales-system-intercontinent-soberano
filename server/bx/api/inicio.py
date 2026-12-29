@@ -1,0 +1,90 @@
+"""Começar o dia: uma lista curta do que falta para o sistema trabalhar, cada item com o link de onde resolver.
+Só lê estado (nunca valores de chave) e não muda nada."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends
+from sqlalchemy import func, select
+
+from bx import cofre
+from bx.api.deps import Scope, scoped
+from bx.db.models import ActuationPlan, ExecAction, ExecutorBeat, IAGeralConversa, IntegrationSetting, ProspectLead
+from bx.executor import service as ex
+from bx.settings import get_settings
+
+router = APIRouter(prefix="/api")
+
+
+def _item(id, titulo, estado, detalhe, link, acao):
+    return {"id": id, "titulo": titulo, "estado": estado, "detalhe": detalhe, "link": link, "acao": acao}
+
+
+@router.get("/w/{ws_slug}/inicio")
+def inicio(sc: Scope = Depends(scoped())) -> dict:
+    db, ws, s = sc.db, sc.ws, get_settings()
+    tem = lambda n: bool(cofre.get(n))   # noqa: E731
+    modos = {r.integration: r.mode for r in db.scalars(select(IntegrationSetting).where(IntegrationSetting.workspace_id == ws.id))}
+    base = f"/w/{ws.slug}"
+    itens = []
+
+    itens.append(_item("ia", "IA do chat (Binary plat)", "ok" if (s.binary_plat_key or tem("binary_plat_key")) else "falta",
+                       "Chave da Binary plat no cofre." if (s.binary_plat_key or tem("binary_plat_key")) else "Falta a chave da Binary plat.",
+                       f"{base}/ia-geral", "Abrir o chat"))
+    itens.append(_item("opus", "Opus de reserva", "ok" if tem("anthropic_key") else "atencao",
+                       "Chave guardada. Se a Anthropic estiver sem crédito, a reserva não responde." if tem("anthropic_key")
+                       else "Sem chave da Anthropic: quando a plat cair, o chat para.", f"{base}/integrations", "Ver o cofre"))
+
+    def canal(id, titulo, chave, integ, sem_chave):
+        m = modos.get(integ, "off")
+        if not tem(chave):
+            return _item(id, titulo, "falta", sem_chave, f"{base}/integrations", "Pôr a chave")
+        if m == "off":
+            return _item(id, titulo, "atencao", "Chave guardada, integração desligada. Suba para dry-run para testar sem enviar.",
+                         f"{base}/integrations", "Mudar o modo")
+        return _item(id, titulo, "ok", f"Modo {m}.", f"{base}/integrations", "Ver")
+    itens.append(canal("chatwoot", "Chatwoot (conversas)", "chatwoot_token", "chatwoot", "Falta o token do Chatwoot."))
+    itens.append(canal("whatsapp", "WhatsApp (Meta)", "meta_token", "meta_whatsapp", "Falta o token da Meta."))
+
+    smtp = all(tem(n) for n in ("smtp_host", "smtp_user", "smtp_password"))
+    itens.append(_item("email", "E-mail (Zoho SMTP)", "atencao" if smtp else "falta",
+                       "Dados do SMTP guardados. O envio de e-mail pelo sistema ainda não está pronto." if smtp
+                       else "Faltam servidor, usuário e senha de app do Zoho no cofre.", f"{base}/integrations", "Pôr no cofre"))
+    itens.append(_item("busca", "Busca na internet (enriquecer leads)", "ok" if (s.brave_key or tem("brave_key")) else "atencao",
+                       "Chave da Brave guardada." if (s.brave_key or tem("brave_key"))
+                       else "Sem a Brave: a prospecção segue só com telefone, e-mail e sócio da Receita (sem site e LinkedIn).",
+                       f"{base}/integrations", "Pôr a chave"))
+
+    agora = datetime.now(timezone.utc)
+    beat = db.scalar(select(ExecutorBeat).order_by(ExecutorBeat.ultimo.desc()).limit(1))
+    vivo = bool(beat and (agora - beat.ultimo).total_seconds() < 3 * s.executor_tick_s)
+    modo_ex = ex.modo(db, ws)
+    itens.append(_item("executor", "Executor (rotinas nos horários)",
+                       "ok" if vivo and modo_ex != "off" else "atencao",
+                       f"Ciclo {'rodando' if vivo else 'parado'} · modo {modo_ex}.", f"{base}/executor", "Abrir o executor"))
+
+    pend_saidas = db.scalar(select(func.count()).select_from(ExecAction).where(
+        ExecAction.workspace_id == ws.id, ExecAction.status == "aguardando_aprovacao")) or 0
+    pend_planos = db.scalar(select(func.count()).select_from(ActuationPlan).where(
+        ActuationPlan.workspace_id == ws.id, ActuationPlan.status == "proposto")) or 0
+    pend_ia = 0
+    for c in db.scalars(select(IAGeralConversa).where(IAGeralConversa.workspace_id == ws.id)
+                        .order_by(IAGeralConversa.updated_at.desc()).limit(30)):
+        for turno in c.artefatos or []:
+            for a in (turno if isinstance(turno, list) else [turno]):
+                if isinstance(a, dict) and a.get("tipo") == "aprovacao" and a.get("status") == "pendente":
+                    pend_ia += 1
+    total = pend_saidas + pend_planos + pend_ia
+    itens.append(_item("aprovacoes", "Esperando a sua aprovação", "atencao" if total else "ok",
+                       f"{pend_saidas} envios, {pend_planos} planos e {pend_ia} propostas da IA." if total else "Nada pendente.",
+                       f"{base}/executor" if pend_saidas or pend_planos else f"{base}/ia-geral", "Revisar"))
+
+    por_v = dict(db.execute(select(ProspectLead.vertical, func.count()).where(ProspectLead.workspace_id == ws.id)
+                            .group_by(ProspectLead.vertical)).all())
+    vazias = [n for v, n in (("fintech", "Fintech"), ("agro", "Agro"), ("retail", "Retail")) if not por_v.get(v)]
+    itens.append(_item("prospeccao", "Prospecção (base de CNPJ)", "atencao" if vazias else "ok",
+                       f"Sem base: {', '.join(vazias)}. Suba o CSV de CNPJ na aba de cada setor." if vazias
+                       else f"Leads: {', '.join(f'{k} {v}' for k, v in sorted(por_v.items()))}.", f"{base}/prospect", "Subir base"))
+    ordem = {"falta": 0, "atencao": 1, "ok": 2}
+    itens.sort(key=lambda i: ordem[i["estado"]])
+    return {"itens": itens, "prontos": sum(i["estado"] == "ok" for i in itens), "total": len(itens)}
