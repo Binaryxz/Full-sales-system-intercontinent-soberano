@@ -176,7 +176,19 @@ def nome_modelo(ws: Workspace) -> str:
 
 # ------------------------------------------------------------------ motor Binary (modelo obliterado, ferramentas por texto)
 # tolera fechamento errado (</ferruta>, </ferramentas>) ou ausente no fim da resposta
-_FERR_RE = re.compile(r"<ferramenta>\s*(\{.*?\})\s*(?:</\s*ferr?\w*\s*>|$)", re.S)
+def _json_tolerante(t: str):
+    """JSON de modelo pequeno: aceita chave de fechamento faltando ou sobrando (erro comum do 35B)."""
+    t = t.strip()
+    for tentativa in (t, t + "}", t + "}}", t + "}}}"):
+        try:
+            return json.JSONDecoder().raw_decode(tentativa)[0]
+        except json.JSONDecodeError:
+            continue
+    raise json.JSONDecodeError("bloco de ferramenta inválido", t, 0)
+
+
+_FERR_RE = re.compile(r"<ferramenta>\s*(\{.*?\})\s*(?=<\s*ferramenta\s*>)|<ferramenta>\s*(\{.*?\})\s*(?:</\s*ferr?\w*\s*>|$)", re.S)
+_TAG_SOLTA = re.compile(r"</?\s*ferr?\w*\s*>")
 _THINK_RE = re.compile(r"<think>.*?</think>", re.S)
 
 
@@ -275,12 +287,12 @@ class BinaryMotor:
         pedidos = []
         for m in _FERR_RE.finditer(bruto):
             try:
-                j = json.loads(m.group(1))
+                j = _json_tolerante(m.group(1) or m.group(2))
                 pedidos.append(_Bloco(type="tool_use", id=f"bx_{uuid.uuid4().hex[:12]}", name=str(j.get("nome") or j.get("name") or ""),
                                       input=j.get("argumentos") or j.get("arguments") or {}))
             except (json.JSONDecodeError, AttributeError):
                 continue
-        texto = _FERR_RE.sub("", bruto).strip()
+        texto = _TAG_SOLTA.sub("", _FERR_RE.sub("", bruto)).strip()
         if pedidos:
             return SimpleNamespace(content=([_Bloco(type="text", text=texto)] if texto else []) + pedidos, stop_reason="tool_use")
         return SimpleNamespace(content=[_Bloco(type="text", text=texto or bruto)], stop_reason="end_turn")
@@ -337,10 +349,12 @@ class BinaryMotor:
                         visivel = _FERR_RE.sub("", visivel)
                         if "<ferramenta" in visivel:                   # bloco de ferramenta em andamento
                             visivel = visivel[:visivel.index("<ferramenta")]
+                        visivel = _TAG_SOLTA.sub("", visivel)
                         corte = visivel.rfind("<")
                         if corte >= 0 and corte > len(visivel) - 12 and ">" not in visivel[corte:]:
                             visivel = visivel[:corte]                  # pode ser o começo de uma tag
                         visivel = visivel.lstrip()
+                        visivel = visivel.replace(NOTA.strip(), "")       # imitação do aviso do sistema
                         if len(visivel) > enviado:
                             yield SimpleNamespace(type="text", text=visivel[enviado:], replayed=False)
                             enviado = len(visivel)
@@ -498,6 +512,11 @@ def executar(db: Db, ws: Workspace, actor: str, nome: str, a: dict, role: str | 
         acao, args = str(a.get("acao")), dict(a.get("argumentos") or {})
         if acao not in ACOES_PROPOSTAS:
             raise ValueError("ação não pode ser proposta")
+        if acao == "chamar_sistema":   # leitura ou dado interno não precisa de cartão: faz na hora
+            from bx import ia_sistema
+            metodo, caminho = ia_sistema.normalizar(ws, args.get("metodo"), args.get("caminho"))
+            if ia_sistema.faixa(metodo, caminho, args.get("corpo")) in ("ler", "direta"):
+                return executar(db, ws, actor, "sistema", {"metodo": metodo, "caminho": caminho, "corpo": args.get("corpo")}, role, turno)
         _validar_proposta(db, ws, acao, args, turno)
         art = {"id": uuid.uuid4().hex[:12], "tipo": "aprovacao", "acao": acao, "argumentos": args,
                "resumo": str(a.get("resumo", ""))[:600], "status": "pendente"}
@@ -935,6 +954,7 @@ def conversar(db: Db, ws: Workspace, actor: str, historico: list[dict], texto: s
             texto_final = "A IA recusou este pedido. Reformule ou faça pela tela."
         else:
             texto_final = "\n".join(getattr(b, "text", "") for b in resposta.content if getattr(b, "type", None) == "text").strip()
+            texto_final = texto_final.replace(NOTA.strip(), "").strip()   # o modelo às vezes imita o aviso do sistema
     if resposta is not None and resposta.stop_reason == "tool_use":
         texto_final += "\n\n(Parei após muitas etapas seguidas. Peça para continuar.)"
     audit(db, actor, "ia_geral.turno", workspace_id=ws.id, detail={"acoes": [f["ferramenta"] for f in feitas]})

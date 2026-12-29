@@ -1664,3 +1664,11 @@ def test_ia_geral_sistema_concorrente_proposta_e_codigo(app_client, monkeypatch)
     finally:
         ia_geral._client_factory = None
         ia_sistema._app = None
+
+
+def test_motor_binary_tolera_json_e_tag_errados():
+    from bx.ia_geral import BinaryMotor as B
+    r = B._resposta('<ferramenta>{"nome": "sistema", "argumentos": {"metodo": "POST", "corpo": {"name": "N"}}</ferramenta>')
+    assert r.stop_reason == "tool_use" and r.content[-1].input["corpo"] == {"name": "N"}       # faltou uma chave
+    r = B._resposta('<ferramenta>{"nome": "a", "argumentos": {}}<ferramenta> <ferramenta>{"nome": "b", "argumentos": {}}<ferramenta>')
+    assert [b.name for b in r.content] == ["a", "b"]                                              # fechamento sem barra
