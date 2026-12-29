@@ -53,7 +53,12 @@ Como trabalhar:
 - A Binary plat (binary_plat) é a sua casa de modelos: saldo, modelos obliterados, prompts salvos, base de
   conhecimento (RAG: coleções, arquivos, busca) e presets. Antes de opinar sobre o que já sabemos, busque na base
   (rag_buscar). Guarde na base o que o dono mandar guardar (arquivo_adicionar, inclusive anexos). Para instalar
-  preset ou rodar o agente da plat, use propor.
+  preset, use propor.
+- Conectores do dono: tudo que o dono conectar na Binary plat (Gmail, Drive, Slack, CRM, agenda e os que vierem) você usa
+  pelo agente da plat. Pedido que mexe num conector (ler caixa, buscar arquivo, enviar, criar, agendar) → propor(agente_plat,
+  {objetivo bem detalhado, usar_conectores: true}); aprovado, vira tarefa em segundo plano e você acompanha com
+  binary_plat tarefa_ver {id}. Só pesquisar na web (sem conector) → binary_plat pesquisar_web {objetivo}, direto. Nunca
+  diga que já fez antes do resultado da tarefa; diga o id e que está rodando.
 - Anexos do dono chegam como documentos na mensagem. Um anexo que é pacote de conhecimento (JSON com "verticais")
   pode ser aplicado com a proposta aplicar_pacote.
 - Canais e campanhas anteriores: use screening (ver) antes de opinar sobre disparos, modelos de WhatsApp, anúncios,
@@ -75,9 +80,7 @@ Como trabalhar:
 - Ao terminar, diga em poucas linhas o que fez e o que ficou para o dono decidir."""
 
 ACOES_PROPOSTAS = ("trocar_modelo_executor", "treinar_executor", "aplicar_pacote", "criar_ia_polimata", "chamar_sistema",
-                   "mudar_codigo", "chamar_sistema",
-                   "mudar_codigo",
-                   "instalar_preset_plat", "agente_plat")
+                   "mudar_codigo", "instalar_preset_plat", "agente_plat")
 LEITURAS_POLIMATA = ("status", "listar_ias", "ver_pipeline", "forja_status", "listar_modelos")
 NOTA = "⟦sistema⟧ "
 
@@ -128,17 +131,6 @@ FERRAMENTAS: list[dict] = [
      "escritas de dado interno (concorrentes do Radar, metas, instruções, ICP, rodar screening/scanner) executam na hora; o resto "
      "volta como 'precisa_aprovacao' e então use propor(chamar_sistema, {metodo, caminho, corpo}). Conversas, leads e cofre não "
      "são acessíveis. Use para cadastrar concorrente: POST radar/competitors.",
-     "input_schema": {"type": "object", "properties": {"metodo": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]},
-                      "caminho": {"type": "string", "description": "dentro do workspace, ex.: radar/competitors"},
-                      "corpo": {"type": "object"}}, "required": ["metodo", "caminho"]}},
-    {"name": "codigo", "description": "Mudanças no código do bxsales (novas funções, telas, tarefas): 'andamento' lista as tarefas "
-     "e PRs já abertos. Para pedir uma mudança nova use propor(mudar_codigo, {titulo, pedido}) com o pedido bem detalhado; "
-     "aprovado, vira tarefa no GitHub, um agente programador abre um PR e o dono aceita para publicar.",
-     "input_schema": {"type": "object", "properties": {"acao": {"type": "string", "enum": ["andamento"]}}, "required": ["acao"]}},
-    {"name": "sistema", "description": "Usa qualquer função do bxsales, a mesma API das telas, com o papel do dono. Leitura (GET) e "
-     "escritas de dado interno (concorrentes do Radar, metas, instruções, ICP, rodar screening/scanner) executam na hora; o resto "
-     "volta como precisa_aprovacao: então use propor(chamar_sistema, {metodo, caminho, corpo}). Conversas, leads e cofre não "
-     "são acessíveis. Cadastrar concorrente: POST radar/competitors.",
      "input_schema": {"type": "object", "properties": {"metodo": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]},
                       "caminho": {"type": "string", "description": "dentro do workspace, ex.: radar/competitors"},
                       "corpo": {"type": "object"}}, "required": ["metodo", "caminho"]}},

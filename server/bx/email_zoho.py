@@ -108,6 +108,15 @@ def enviar(para: str, assunto: str, texto: str) -> dict:
     return {"enviado_em": datetime.now(timezone.utc).isoformat()}
 
 
+def enviar_teste() -> dict:
+    """Teste para a própria caixa do Zoho (o dono), nunca para contato."""
+    http = _http()
+    conta = _conta(http, _token(http))
+    para = cofre.get("email_from") or conta["email"]
+    enviar(para, "bxsales: teste de e-mail", "Se você recebeu isto, o envio pelo Zoho está funcionando.")
+    return {"para": _mascarar(para)}
+
+
 # ------------------------------------------------------------------ fila (outbox)
 
 def _travado(db: Db, ws) -> str | None:

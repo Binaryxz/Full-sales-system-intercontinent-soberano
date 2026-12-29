@@ -1886,3 +1886,40 @@ def test_navegador_da_plat_aproveita_paginas_sem_resposta_final(monkeypatch, tmp
     assert e["site_oficial"] == "https://www.amaggi.com.br" and e["fontes"]["site_oficial"].endswith("/contato")
     assert e["telefone_comercial"] and "3645" in e["telefone_comercial"]           # do site, não do agregador
     assert e["linkedin_empresa"] == "https://br.linkedin.com/company/amaggi"
+
+
+def test_conectores_da_plat_pelo_chat(app_client, monkeypatch, tmp_path):
+    from bx import ia_geral as ia
+    from bx.db.models import Workspace
+    from bx.db.session import factory
+    from bx.executor import binaryplat
+    monkeypatch.setenv("BX_COFRE", str(tmp_path / "cofre.json"))
+    chamadas = []
+
+    class Plat:
+        def _req(self, m, path, **kw):
+            chamadas.append((m, path, kw.get("json")))
+            if m == "POST" and path == "/tarefas":
+                return {"id": f"tar_{len(chamadas)}", "status": "rodando"}
+            if path.startswith("/tarefas/"):
+                return {"status": "concluida", "texto": "3 e-mails não lidos de clientes", "custo_usd": 0.01}
+            return {}
+    monkeypatch.setattr(binaryplat.BinaryPlat, "do_ambiente", classmethod(lambda cls, http=None: Plat()))
+    with factory()() as db:
+        b = db.query(Workspace).filter_by(slug="binary").one()
+        r = ia.executar(db, b, "dir@x", "binary_plat", {"acao": "pesquisar_web", "argumentos": {"objetivo": "preços da numes.ai"}})
+        corpo = chamadas[-1][2]
+        assert r["tarefa"] and corpo["usar_conectores"] is False and corpo["usar_carteira"] is False and corpo["tipo"] == "agente"
+        t = ia.Turno()
+        p = ia.executar(db, b, "dir@x", "propor", {"acao": "agente_plat", "argumentos": {"objetivo": "ler meus e-mails não lidos do Gmail",
+                                                                                         "usar_conectores": True}, "resumo": "ler Gmail"}, turno=t)
+        assert p["status"].startswith("aguardando") and len(chamadas) == 1          # conector só depois do Aprovar
+        r = ia.aprovar(db, b, "dir@x", "director", t.artefatos[-1], [])
+        corpo = chamadas[-1][2]
+        assert r["tarefa"] and corpo["usar_conectores"] is True and corpo["usar_carteira"] is False
+        v = ia.executar(db, b, "dir@x", "binary_plat", {"acao": "tarefa_ver", "argumentos": {"id": r["tarefa"]}})
+        assert v["status"] == "concluida" and "e-mails" in v["texto"]
+        with __import__("pytest").raises(PermissionError):
+            ia.executar(db, b, "dir@x", "propor", {"acao": "agente_plat", "argumentos": {"objetivo": "pagar a fatura do servidor",
+                                                                                         "usar_carteira": True}}, turno=ia.Turno())
+        db.rollback()

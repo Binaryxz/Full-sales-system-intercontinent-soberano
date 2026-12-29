@@ -276,11 +276,11 @@ def email_teste(sc: Scope = Depends(scoped("prospect.write"))):
     """Envia um e-mail de teste só para quem clicou (o próprio dono). Não toca em contato nenhum."""
     from bx import email_zoho
     try:
-        email_zoho.enviar(sc.user.email, "bxsales: teste de e-mail", "Se você recebeu isto, o envio pelo Zoho está funcionando.")
+        para = email_zoho.enviar_teste()["para"]
     except Exception as e:   # noqa: BLE001
         audit(sc.db, sc.user.email, "email.teste_falhou", workspace_id=sc.ws.id)
         sc.db.commit()
         return {"ok": False, "erro": str(e)[:300]}
     audit(sc.db, sc.user.email, "email.teste", workspace_id=sc.ws.id)
     sc.db.commit()
-    return {"ok": True}
+    return {"ok": True, "para": para}

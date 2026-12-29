@@ -11,7 +11,7 @@ from typing import Any
 from bx.db.models import Workspace
 
 ACOES = ("saldo", "modelos", "prompts", "prompt_ver", "prompt_criar", "prompt_gerar", "colecoes", "colecao_criar",
-         "arquivos", "arquivo_adicionar", "rag_buscar", "presets", "perguntar_modelo")
+         "arquivos", "arquivo_adicionar", "rag_buscar", "presets", "perguntar_modelo", "pesquisar_web", "tarefa_ver", "tarefas")
 PROPOSTAS = ("instalar_preset_plat", "agente_plat")
 
 FERRAMENTA = {
@@ -20,7 +20,10 @@ FERRAMENTA = {
                    "prompt_ver {id}; prompt_criar {nome, conteudo, descricao?, colecoes?}; prompt_gerar {descricao, salvar?, nome?}; "
                    "colecoes {}; colecao_criar {nome, descricao?}; arquivos {colecao}; arquivo_adicionar {colecao, nome, texto | anexo_id}; "
                    "rag_buscar {consulta, colecoes?, top_k?} (sem colecoes = todas); presets {}; "
-                   "perguntar_modelo {modelo, pergunta, sistema?}. Instalar preset e rodar o agente da plat: use propor.",
+                   "perguntar_modelo {modelo, pergunta, sistema?}; pesquisar_web {objetivo} (agente da plat só com o navegador, "
+                   "sem conectores: roda em segundo plano e devolve o id da tarefa); tarefa_ver {id}; tarefas {}. "
+                   "Usar os CONECTORES que o dono ligou na plat (Gmail, Drive, Slack, CRM...) e instalar preset: use propor "
+                   "(agente_plat com usar_conectores=true).",
     "input_schema": {"type": "object", "properties": {"acao": {"type": "string", "enum": list(ACOES)},
                                                       "argumentos": {"type": "object"}}, "required": ["acao"]},
 }
@@ -130,6 +133,18 @@ def executar(ws: Workspace, acao: str, a: dict, anexos: list | None = None) -> A
     if acao == "presets":
         return [{"slug": x.get("slug"), "nome": x.get("name"), "descricao": (x.get("description") or "")[:200]}
                 for x in _lista(p._req("GET", "/presets"), "presets")][:100]
+    if acao == "pesquisar_web":
+        objetivo = str(a.get("objetivo") or "")
+        if len(objetivo) < 10:
+            raise ValueError("descreva o que pesquisar")
+        return criar_tarefa(p, objetivo + "\n\nSó pesquise e leia páginas públicas: não envie, não publique, não compre nada.",
+                            conectores=False, navegador=True, max_passos=a.get("max_passos"))
+    if acao == "tarefa_ver":
+        return ver_tarefa(p, str(a.get("id") or ""))
+    if acao == "tarefas":
+        d = p._req("GET", "/tarefas")
+        return [{"id": t.get("id"), "status": t.get("status") or t.get("estado"), "titulo": str(t.get("mensagem") or t.get("objetivo") or "")[:80]}
+                for t in _lista(d, "tarefas")][:20]
     if acao == "perguntar_modelo":
         return {"modelo": a["modelo"], "resposta": p.chat(mascarar(str(a.get("sistema") or "Responda em português.")),
                                                           str(a["pergunta"]), 2000, model=str(a["modelo"]))[:8000]}
@@ -154,11 +169,28 @@ def aprovar(ws: Workspace, acao: str, a: dict) -> dict:
     p = _plat(ws)
     if acao == "instalar_preset_plat":
         return p._req("POST", f"/presets/{str(a['slug']).strip()}/install")
-    d = p._req("POST", "/agente", json={"objetivo": mascarar(str(a["objetivo"]))[:8000], "model": a.get("modelo") or None,
-                                        "max_passos": int(min(max(int(a.get("max_passos") or 8), 1), 20)), "max_tokens": 8000,
-                                        "usar_conectores": bool(a.get("usar_conectores")), "usar_navegador": bool(a.get("usar_navegador")),
-                                        "usar_carteira": False})
-    return {"resultado": str(d.get("resposta") or d.get("result") or d.get("output") or d)[:8000]}
+    return criar_tarefa(p, mascarar(str(a["objetivo"]))[:8000], conectores=bool(a.get("usar_conectores", True)),
+                        navegador=bool(a.get("usar_navegador", True)), max_passos=a.get("max_passos"), modelo=a.get("modelo"))
+
+
+def criar_tarefa(p, objetivo: str, conectores: bool, navegador: bool, max_passos=None, modelo=None) -> dict:
+    """Agente da plat em segundo plano (/v1/tarefas): não trava o chat. Carteira sempre desligada; gasto e prazo curtos."""
+    d = p._req("POST", "/tarefas", json={
+        "tipo": "agente", "mensagem": objetivo[:8000], "model": modelo or None,
+        "max_passos": int(min(max(int(max_passos or 30), 1), 60)), "max_horas": 2, "max_usd": 2, "max_tokens": 16000,
+        "usar_conectores": bool(conectores), "usar_navegador": bool(navegador), "usar_carteira": False, "usar_documentos": True})
+    tid = d.get("id") or d.get("tarefa_id") or (d.get("tarefa") or {}).get("id")
+    return {"tarefa": tid, "status": d.get("status") or "criada", "conectores": bool(conectores),
+            "como_acompanhar": "use binary_plat tarefa_ver {id} daqui a alguns minutos"}
+
+
+def ver_tarefa(p, tid: str) -> dict:
+    if not tid.strip():
+        raise ValueError("informe o id da tarefa")
+    d = p._req("GET", f"/tarefas/{tid.strip()}")
+    texto = d.get("texto") or d.get("resposta") or d.get("resultado") or d.get("output") or ""
+    return {"tarefa": tid, "status": d.get("status") or d.get("estado"), "passos": d.get("passos") or d.get("passo"),
+            "custo_usd": d.get("custo_usd"), "erro": d.get("erro"), "texto": str(texto)[:6000]}
 
 
 def resumo(ws: Workspace) -> dict:
