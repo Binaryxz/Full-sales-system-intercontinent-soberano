@@ -59,6 +59,8 @@ def create_app() -> FastAPI:
     app.include_router(screening_router)
     from bx.api.inicio import router as inicio_router
     app.include_router(inicio_router)
+    from bx.api.receita import router as receita_router
+    app.include_router(receita_router)
     if s.screening_auto and s.env not in ("test", "dev"):
         @app.on_event("startup")
         def _screening() -> None:

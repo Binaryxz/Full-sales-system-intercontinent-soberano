@@ -30,7 +30,7 @@ DIRETAS = [
     r"radar/competitors/[^/]+/capabilities/[^/]+", r"radar/capabilities/[^/]+",
     r"instrucoes", r"executor/metas", r"executor/metas/[^/]+", r"executor/aprendizados", r"executor/leituras",
     r"verticais/[^/]+/metas", r"verticais/[^/]+/metas/[^/]+", r"verticais/[^/]+/aprendizados", r"verticais/[^/]+/recalcular",
-    r"prospect/icp", r"prospect/enriquecer", r"screening/rodar", r"scanner/rodar",
+    r"prospect/icp", r"prospect/enriquecer", r"screening/rodar", r"scanner/rodar", r"receita/baixar",
 ]
 # nunca pela IA (nem com aprovação)
 PROIBIDAS = [

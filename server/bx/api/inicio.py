@@ -89,9 +89,16 @@ def inicio(sc: Scope = Depends(scoped())) -> dict:
     por_v = dict(db.execute(select(ProspectLead.vertical, func.count()).where(ProspectLead.workspace_id == ws.id)
                             .group_by(ProspectLead.vertical)).all())
     vazias = [n for v, n in (("fintech", "Fintech"), ("agro", "Agro"), ("retail", "Retail")) if not por_v.get(v)]
-    itens.append(_item("prospeccao", "Prospecção (base de CNPJ)", "atencao" if vazias else "ok",
-                       f"Sem base: {', '.join(vazias)}. Suba o CSV de CNPJ na aba de cada setor." if vazias
-                       else f"Leads: {', '.join(f'{k} {v}' for k, v in sorted(por_v.items()))}.", f"{base}/prospect", "Subir base"))
+    from bx.prospect import receita
+    rf = receita.estado()
+    if rf.get("rodando"):
+        det = f"Baixando da Receita ({rf.get('mes') or 'último mês'}): {rf.get('fase')}, {len(rf.get('feitos') or [])} de 30 partes."
+    elif vazias:
+        det = f"Sem base: {', '.join(vazias)}. Em Prospecção, clique em Baixar da Receita agora (o sistema baixa e filtra sozinho)."
+    else:
+        det = f"Leads: {', '.join(f'{k} {v}' for k, v in sorted(por_v.items()))}."
+    itens.append(_item("prospeccao", "Prospecção (base de CNPJ)", "atencao" if vazias or rf.get("rodando") else "ok", det,
+                       f"{base}/prospect", "Baixar da Receita"))
     ordem = {"falta": 0, "atencao": 1, "ok": 2}
     itens.sort(key=lambda i: ordem[i["estado"]])
     return {"itens": itens, "prontos": sum(i["estado"] == "ok" for i in itens), "total": len(itens)}

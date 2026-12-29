@@ -1940,3 +1940,84 @@ def test_ligar_tudo_so_liga_o_que_tem_chave(app_client, tmp_path, monkeypatch):
     assert "tok_chatwoot" not in r.text
     sdr = login(app_client, "leitor@binaryxz.com")
     assert sdr.post("/api/w/binary/inicio/ligar-tudo", json={"confirmo": True}, headers=H).status_code == 403
+
+
+def test_receita_baixa_filtra_setores_e_importa(app_client, monkeypatch, tmp_path):
+    """Receita simulada (WebDAV + Range): o sistema baixa, filtra Fintech e Agro na mesma passada e importa."""
+    import io, re as _re, zipfile
+    import httpx
+    from bx.prospect import cnpj as C, receita
+    from bx.db.models import ProspectLead, Workspace
+    from bx.db.session import factory
+    from bx import ia_sistema
+    monkeypatch.setenv("BX_RECEITA_DIR", str(tmp_path / "rf"))
+
+    def linha(campos, **v):
+        return ";".join(f'"{v.get(c, "")}"' for c in campos)
+
+    def zipar(nome, linhas):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as z:
+            z.writestr(nome.replace(".zip", ".CSV"), "\n".join(linhas).encode("latin-1"))
+        return b.getvalue()
+
+    E, EMP, SOC = C.CAMPOS_ESTAB, C.CAMPOS_EMPRESAS, C.CAMPOS_SOCIOS
+    est = [linha(E, cnpj_basico="81111191", cnpj_ordem="0001", cnpj_dv="11", identificador_matriz_filial="1",
+                 nome_fantasia="PAGFACIL PAGAMENTOS", situacao_cadastral="02", cnae_fiscal_principal="6201501",
+                 uf="SP", municipio="7107", ddd_1="11", telefone_1="987654321", correio_eletronico="CONTATO@PAGFACIL.COM.BR"),
+           linha(E, cnpj_basico="82222292", cnpj_ordem="0001", cnpj_dv="22", identificador_matriz_filial="1",
+                 nome_fantasia="COOPERATIVA AGRO DO CERRADO", situacao_cadastral="02", cnae_fiscal_principal="4622200",
+                 uf="MT", municipio="9067", ddd_1="65", telefone_1="36455000"),
+           linha(E, cnpj_basico="83333393", cnpj_ordem="0001", cnpj_dv="33", identificador_matriz_filial="1",
+                 nome_fantasia="PAGAMENTOS FECHADA", situacao_cadastral="08", uf="SP"),       # baixada: fora
+           linha(E, cnpj_basico="84444494", cnpj_ordem="0001", cnpj_dv="44", identificador_matriz_filial="1",
+                 nome_fantasia="PADARIA DO ZE", situacao_cadastral="02", cnae_fiscal_principal="1091102", uf="SP")]
+    emp = [linha(EMP, cnpj_basico="81111191", razao_social="PAGFACIL INSTITUICAO DE PAGAMENTO LTDA", capital_social="100000,00"),
+           linha(EMP, cnpj_basico="82222292", razao_social="COOPERATIVA AGROPECUARIA DO CERRADO", capital_social="2000000,00"),
+           linha(EMP, cnpj_basico="84444494", razao_social="JOSE PADEIRO ME", capital_social="1000,00")]
+    soc = [linha(SOC, cnpj_basico="81111191", identificador_socio="2", nome_socio_razao_social="MARIA SOCIA",
+                 qualificacao_socio="49", data_entrada_sociedade="20200101")]
+    arquivos = {}
+    for i in range(10):
+        arquivos[f"Estabelecimentos{i}.zip"] = zipar(f"E{i}.zip", est if i == 0 else [])
+        arquivos[f"Empresas{i}.zip"] = zipar(f"M{i}.zip", emp if i == 0 else [])
+        arquivos[f"Socios{i}.zip"] = zipar(f"S{i}.zip", soc if i == 0 else [])
+    pedidos = []
+
+    def receita_fake(req):
+        assert req.headers["authorization"].startswith("Basic ")          # link público, sem chave nossa
+        u = str(req.url)
+        if req.method == "PROPFIND" and u.endswith("/CNPJ/"):
+            return httpx.Response(207, text="".join(f"<d:response><d:href>/public.php/webdav/Dados/Cadastros/CNPJ/{m}/</d:href></d:response>"
+                                                     for m in ("2026-11", "2026-12")))
+        if req.method == "PROPFIND":
+            return httpx.Response(207, text="".join(
+                f"<d:response><d:href>/x/CNPJ/2026-12/{n}</d:href><d:getcontentlength>{len(b)}</d:getcontentlength></d:response>"
+                for n, b in arquivos.items()))
+        nome = u.rsplit("/", 1)[-1]
+        b = arquivos[nome]
+        ini = int(_re.search(r"bytes=(\d+)-", req.headers.get("range", "bytes=0-")).group(1))
+        pedidos.append(nome)
+        if nome == "Estabelecimentos0.zip" and ini == 0:          # cai no meio na 1ª vez: tem que retomar
+            return httpx.Response(200, content=b[: len(b) // 2])
+        return httpx.Response(206 if ini else 200, content=b[ini:])
+    monkeypatch.setattr(receita, "_http_factory",
+                        lambda: httpx.Client(auth=(receita.COMPARTILHAMENTO, ""), transport=httpx.MockTransport(receita_fake)))
+    monkeypatch.setattr(receita.time, "sleep", lambda s: None)
+    e = receita.iniciar("binary", "dir@x", None, ["fintech", "agro"], 100, sincrono=True)
+    assert e["fase"] == "concluido", e.get("erro")
+    assert e["mes"] == "2026-12" and pedidos.count("Estabelecimentos0.zip") == 2
+    with factory()() as db:
+        ws = db.query(Workspace).filter_by(slug="binary").one()
+        leads = {l.cnpj: l for l in db.query(ProspectLead).filter_by(workspace_id=ws.id).filter(
+            ProspectLead.cnpj.in_(["81111191000111", "82222292000122", "83333393000133", "84444494000144"]))}
+    assert set(leads) == {"81111191000111", "82222292000122"}
+    assert leads["81111191000111"].vertical == "fintech" and leads["81111191000111"].decisor_nome == "MARIA SOCIA"
+    assert leads["81111191000111"].phone_e164 and leads["82222292000122"].vertical == "agro"
+    assert not list((tmp_path / "rf").glob("*.zip")) and not list((tmp_path / "rf").glob("candidatos_*"))
+    d = login(app_client, "diretor@binaryxz.com")
+    st = d.get("/api/w/binary/receita/estado").json()
+    assert st["fase"] == "concluido" and st["resultado"]["fintech"]["importados"] == 1 and "MARIA" not in str(st)
+    assert ia_sistema.faixa("POST", "receita/baixar") == "direta" and ia_sistema.faixa("GET", "receita/estado") == "ler"
+    leitor = login(app_client, "leitor@binaryxz.com")
+    assert leitor.post("/api/w/binary/receita/baixar", json={}, headers=H).status_code == 403

@@ -54,6 +54,10 @@ Como trabalhar:
   conhecimento (RAG: coleções, arquivos, busca) e presets. Antes de opinar sobre o que já sabemos, busque na base
   (rag_buscar). Guarde na base o que o dono mandar guardar (arquivo_adicionar, inclusive anexos). Para instalar
   preset, use propor.
+- Base de CNPJ: você mesmo baixa a base aberta da Receita Federal e importa os leads de cada setor:
+  sistema POST receita/baixar {verticais?: ["fintech","agro","retail"], mes?: "AAAA-MM"} (roda em segundo plano, horas);
+  acompanhe com GET receita/estado. Depois de importado, pesquise os melhores com POST prospect/enriquecer {vertical}.
+  Todo mês, quando a Receita publica base nova, o sistema já baixa sozinho.
 - Conectores do dono: tudo que o dono conectar na Binary plat (Gmail, Drive, Slack, CRM, agenda e os que vierem) você usa
   pelo agente da plat. Pedido que mexe num conector (ler caixa, buscar arquivo, enviar, criar, agendar) → propor(agente_plat,
   {objetivo bem detalhado, usar_conectores: true}); aprovado, vira tarefa em segundo plano e você acompanha com

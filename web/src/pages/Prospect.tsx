@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, ApiError, upload } from "../api";
 import { useWs } from "../App";
 import { useI18n } from "../i18n";
@@ -68,6 +68,7 @@ export default function Prospect() {
   return (
     <Page k="prospect" title={t("prospect")} art={null} actions={acoes}>
       {msg && <div className="notice" role="status">{msg}</div>}
+      <BaseReceita onFim={() => { q.reload(); leads.reload(); }} />
       {err && <ErrorBox e={err} />}
       <Async q={q}>
         {(v) => (
@@ -256,5 +257,55 @@ function Gaveta({ id, escreve, fechar, mudou }: { id: string; escreve: boolean; 
         </Async>
       </aside>
     </>
+  );
+}
+
+
+type EstadoReceita = { rodando?: boolean; interrompido?: boolean; fase?: string; arquivo?: string | null; mes?: string; erro?: string;
+  inicio?: string; fim?: string; feitos?: string[]; verticais?: string[]; outro_workspace?: boolean;
+  resultado?: Record<string, { candidatos: number; importados: number; novos?: number; atualizados?: number }> };
+
+const NOMES: Record<string, string> = { fintech: "Fintech", agro: "Agro", retail: "Retail" };
+
+function BaseReceita({ onFim }: { onFim: () => void }) {
+  const { slug, can } = useWs();
+  const q = useApi<EstadoReceita>(`/w/${slug}/receita/estado`);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const e = q.data;
+  const rodando = !!e?.rodando;
+  useEffect(() => {
+    if (!rodando) return;
+    const t = setInterval(() => q.reload(), 15000);
+    return () => clearInterval(t);
+  }, [rodando]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [antes, setAntes] = useState<string | undefined>();
+  useEffect(() => { if (antes && antes !== "concluido" && e?.fase === "concluido") onFim(); setAntes(e?.fase); }, [e?.fase]); // eslint-disable-line react-hooks/exhaustive-deps
+  async function baixar() {
+    if (!window.confirm("Baixar agora a base de CNPJ da Receita Federal?\n\n• São ~5 GB: leva algumas horas e roda no servidor (pode fechar a tela).\n• Filtra Fintech, Agro e Retail de uma vez e importa os melhores de cada setor.\n• Se o servidor reiniciar, continua de onde parou.\n• Nada é enviado a ninguém.")) return;
+    setBusy(true); setErr(null);
+    try { await api(`/w/${slug}/receita/baixar`, { method: "POST", body: {} }); q.reload(); }
+    catch (x) { setErr((x as ApiError).message); } finally { setBusy(false); }
+  }
+  const partes = (e?.feitos ?? []).length;
+  return (
+    <section className="card" style={{ marginBottom: 16 }}>
+      <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <div>
+          <strong>Base da Receita Federal</strong>
+          <div className="small muted" role="status">
+            {!e ? "…" : e.outro_workspace ? "Rodando para outro workspace." :
+              rodando ? `Rodando (${e.mes ?? "último mês"}): ${e.fase}${e.arquivo ? ` · ${e.arquivo}` : ""} · ${partes} de 30 partes.` :
+              e.fase === "erro" ? `Parou com erro: ${e.erro}. Clique para tentar de novo (continua de onde parou).` :
+              e.interrompido ? `Parou no meio (${e.fase}). Clique para continuar de onde parou.` :
+              e.fase === "concluido" ? `Base de ${e.mes} importada: ${Object.entries(e.resultado ?? {}).map(([v, r]) => `${NOMES[v] ?? v} ${r.importados} (de ${r.candidatos})`).join(", ")}. Todo mês, a base nova é baixada sozinha.` :
+              "Ainda não baixada. O sistema baixa direto da Receita, filtra os setores e importa os leads."}
+          </div>
+        </div>
+        {can("fronts.write") && !rodando && !e?.outro_workspace &&
+          <button className="btn sm" disabled={busy} onClick={baixar}>{busy ? "Iniciando…" : e?.interrompido || e?.fase === "erro" ? "Continuar download" : "Baixar da Receita agora"}</button>}
+      </div>
+      {err && <div className="small" role="alert" style={{ color: "var(--danger, #c33)", marginTop: 8 }}>{err}</div>}
+    </section>
   );
 }
