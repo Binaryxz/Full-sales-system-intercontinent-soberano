@@ -54,13 +54,17 @@ def _out(l: ProspectLead, full: bool = False) -> dict:
          "motivo_match": l.motivo_match, "palavra_chave": l.palavra_chave, "score": l.score, "stage": l.stage,
          "decisor": l.decisor_nome, "decisor_qualificacao": l.decisor_qualificacao, "telefone": l.phone_e164,
          "email": l.email, "suprimido": l.suppressed, "enriquecido": l.enriched_at is not None,
-         "site": (l.enrichment or {}).get("site_oficial"), "confianca": (l.enrichment or {}).get("confianca")}
+         "site": (l.enrichment or {}).get("site_oficial"), "confianca": (l.enrichment or {}).get("confianca"),
+         "ja_chamado": (l.historico or {}).get("chamado"), "ja_chamado_certeza": (l.historico or {}).get("certeza"),
+         "ja_chamado_onde": ", ".join(sorted({c["onde"] for c in (l.historico or {}).get("canais") or [] if c.get("chamado")}))[:160] or None,
+         "ja_chamado_em": (l.historico or {}).get("ultimo")}
     if full:
         tab = P.perfil(l.vertical)["cnaes"]
         d |= {"score_reasons": l.score_reasons, "cnaes_alvo": [{"codigo": c, "peso": tab.get(c, (0, ""))[0],
                                                                 "descricao": tab.get(c, (0, ""))[1]} for c in l.cnaes_alvo],
               "cnae_principal": l.cnae_principal, "inicio_atividade": l.inicio_atividade, "telefones": l.phones,
-              "enrichment": l.enrichment, "discard_reason": l.discard_reason, "decided_by": l.decided_by,
+              "enrichment": l.enrichment, "historico": l.historico, "historico_em": l.historico_em.isoformat() if l.historico_em else None,
+              "discard_reason": l.discard_reason, "decided_by": l.decided_by,
               "decided_at": l.decided_at.isoformat() if l.decided_at else None,
               "account_id": str(l.account_id) if l.account_id else None, "batch_id": l.batch_id}
     return d
@@ -128,14 +132,18 @@ async def importar(arquivo: UploadFile = File(...), referencia: str | None = For
     ok = [r for r in regs if S.no_icp(r, cfg)]
     lote = S.importar(sc.db, sc.ws, ok, "csv", (referencia or arquivo.filename or "")[:300], sc.user.email,
                       {"linhas": len(regs), "fora_do_icp": len(regs) - len(ok), **cfg}, vertical=vertical)
-    lote.stats = {**lote.stats, "linhas_arquivo": len(regs), "fora_do_icp": len(regs) - len(ok)}
+    sc.db.flush()
+    from bx.prospect import contatos, receita
+    h = contatos.marcar(sc.db, sc.ws, list(sc.db.scalars(select(ProspectLead).where(ProspectLead.batch_id == lote.id))),
+                        apollo_path=receita.apollo_path())
+    lote.stats = {**lote.stats, "linhas_arquivo": len(regs), "fora_do_icp": len(regs) - len(ok), "ja_chamados": h["ja_chamados"]}
     audit(sc.db, sc.user.email, "prospect.importar", workspace_id=sc.ws.id, target=str(lote.id), detail=lote.stats)
     return {"lote": lote.id, "stats": lote.stats}
 
 
 @router.get("/w/{ws_slug}/prospect/leads")
 def leads(stage: str | None = None, uf: str | None = None, vertical: str | None = None, q: str | None = None, min_score: float | None = None,
-          ordem: Literal["score", "recentes"] = "score", limite: int = 50, pagina: int = 1,
+          ordem: Literal["score", "recentes"] = "score", limite: int = 50, pagina: int = 1, chamado: bool | None = None,
           sc: Scope = Depends(scoped("prospect.read"))):
     qy = select(ProspectLead).where(ProspectLead.workspace_id == sc.ws.id)
     if stage:
@@ -146,6 +154,9 @@ def leads(stage: str | None = None, uf: str | None = None, vertical: str | None 
         qy = qy.where(ProspectLead.vertical == vertical)
     if min_score is not None:
         qy = qy.where(ProspectLead.score >= min_score)
+    if chamado is not None:
+        flag = ProspectLead.historico["chamado"].as_boolean()
+        qy = qy.where(flag.is_(True) if chamado else or_(flag.is_(None), flag.is_(False)))
     if q:
         like = f"%{q.strip()}%"
         qy = qy.where(or_(ProspectLead.razao_social.ilike(like), ProspectLead.nome_fantasia.ilike(like),
@@ -284,3 +295,26 @@ def email_teste(sc: Scope = Depends(scoped("prospect.write"))):
     audit(sc.db, sc.user.email, "email.teste", workspace_id=sc.ws.id)
     sc.db.commit()
     return {"ok": True, "para": para}
+
+
+# ------------------------------------------------------------------ Apollo (lista de vocês na rotina)
+
+@router.post("/w/{ws_slug}/apollo/verificar")
+def apollo_verificar(sc: Scope = Depends(scoped("prospect.write"))):
+    from bx.prospect import apollo
+    return apollo.verificar()
+
+
+@router.post("/w/{ws_slug}/apollo/sincronizar")
+def apollo_sincronizar(sc: Scope = Depends(scoped("fronts.write"))):
+    from bx.prospect import apollo, contatos, receita
+    try:
+        r = apollo.sincronizar(receita.apollo_path())
+    except RuntimeError as e:
+        raise HTTPException(409, str(e)) from e
+    leads = list(sc.db.scalars(select(ProspectLead).where(ProspectLead.workspace_id == sc.ws.id,
+                                                          ProspectLead.stage.in_(("filtrado", "validado", "enriquecido")))))
+    h = contatos.marcar(sc.db, sc.ws, leads, apollo_path=receita.apollo_path())
+    audit(sc.db, sc.user.email, "prospect.apollo_sync", workspace_id=sc.ws.id, detail=r)
+    sc.db.commit()
+    return r | h

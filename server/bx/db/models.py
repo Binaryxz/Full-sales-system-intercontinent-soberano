@@ -568,6 +568,9 @@ class ProspectLead(Base):
     enrichment: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)  # site, telefone, linkedin, fontes...
     enriched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     suppressed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # já chamamos? {chamado, certeza, canais:[{canal, quando, onde}], apollo:{...}} (sem telefone/e-mail em claro)
+    historico: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
+    historico_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     stage: Mapped[str] = mapped_column(String(12), nullable=False, default="filtrado")
     discard_reason: Mapped[str | None] = mapped_column(String(200))
     decided_by: Mapped[str | None] = mapped_column(String(254))

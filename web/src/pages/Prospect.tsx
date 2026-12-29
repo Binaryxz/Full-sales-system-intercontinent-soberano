@@ -14,8 +14,13 @@ type Visao = { modo: string; icp: Icp; busca_configurada: boolean; cnaes: { codi
   lotes: { id: number; vertical?: string; fonte: string; referencia: string | null; stats: Record<string, number>; por: string; em: string }[] };
 type Lead = { id: string; vertical: string; cnpj: string; razao_social: string; nome_fantasia: string | null; uf: string | null; municipio: string | null; capital_social: number | null;
   match_cnae: number; motivo_match: string; palavra_chave: string | null; score: number; stage: string; decisor: string | null; decisor_qualificacao: string | null;
-  telefone: string | null; email: string | null; suprimido: boolean; enriquecido: boolean; site: string | null; confianca: string | null };
-type Detalhe = Lead & { score_reasons: string[]; cnaes_alvo: { codigo: string; peso: number; descricao: string }[]; telefones: { bruto: string; status: string; tipo: string | null; e164: string | null; nove_adicionado: boolean }[];
+  telefone: string | null; email: string | null; suprimido: boolean; enriquecido: boolean; site: string | null; confianca: string | null;
+  ja_chamado?: boolean | null; ja_chamado_certeza?: string | null; ja_chamado_onde?: string | null; ja_chamado_em?: string | null };
+type Historico = { chamado?: boolean; conhecido?: boolean; certeza?: string | null; ultimo?: string | null;
+  canais?: { canal: string; onde: string; quando: string | null; certeza: string; chamado: boolean }[];
+  apollo?: { nome?: string; cargo?: string; linkedin?: string | null; sequencia?: boolean };
+  chatwoot_vivo?: { chamado: boolean; conversas?: number; em?: string } };
+type Detalhe = Lead & { historico?: Historico; historico_em?: string | null; score_reasons: string[]; cnaes_alvo: { codigo: string; peso: number; descricao: string }[]; telefones: { bruto: string; status: string; tipo: string | null; e164: string | null; nove_adicionado: boolean }[];
   enrichment: Record<string, any>; discard_reason: string | null; decided_by: string | null; account_id: string | null; inicio_atividade: string | null };
 
 const ESTAGIOS = ["filtrado", "validado", "enriquecido", "aprovado", "descartado"];
@@ -36,7 +41,8 @@ export default function Prospect() {
   const [busy, setBusy] = useState(false);
   const [icp, setIcp] = useState(false);
   const [setor, setSetor] = useState<Setor>("fintech");
-  const qs = new URLSearchParams({ limite: "50", pagina: String(pagina), vertical: setor, ...(stage ? { stage } : {}), ...(busca ? { q: busca } : {}) });
+  const [chamado, setChamado] = useState<"" | "true" | "false">("");
+  const qs = new URLSearchParams({ limite: "50", pagina: String(pagina), vertical: setor, ...(stage ? { stage } : {}), ...(busca ? { q: busca } : {}), ...(chamado ? { chamado } : {}) });
   const leads = useApi<{ total: number; itens: Lead[] }>(`/w/${slug}/prospect/leads?${qs}`);
   const escreve = can("prospect.write");
   async function importar(f: File | undefined) {
@@ -100,6 +106,9 @@ export default function Prospect() {
       </Async>
       <div className="row" style={{ gap: 8, margin: "8px 0" }}>
         <input placeholder="Razão social, fantasia ou CNPJ" value={busca} onChange={(e) => { setPagina(1); setBusca(e.target.value); }} />
+        <select value={chamado} onChange={(e) => { setPagina(1); setChamado(e.target.value as "" | "true" | "false"); }} aria-label="Já chamados">
+          <option value="">Todos</option><option value="false">Nunca chamados</option><option value="true">Já chamados</option>
+        </select>
       </div>
       <Async q={leads} isEmpty={(d) => !d.itens.length}>
         {(d) => (
@@ -114,7 +123,8 @@ export default function Prospect() {
                   <td className="small">{Math.round(l.match_cnae * 100)}%{l.palavra_chave ? ` · "${l.palavra_chave}"` : ""}</td>
                   <td className="small">{l.decisor ?? "—"}<div className="muted">{l.decisor_qualificacao ?? ""}</div></td>
                   <td className="small">{l.telefone ?? "—"}<div className="muted">{l.email ?? ""}{l.site ? ` · ${l.site}` : ""}</div></td>
-                  <td><Badge v={l.stage} kind={KIND[l.stage]} />{l.suprimido && <Badge v="supressão" kind="bad" />}</td>
+                  <td><Badge v={l.stage} kind={KIND[l.stage]} />{l.suprimido && <Badge v="supressão" kind="bad" />}
+                    {l.ja_chamado && <div className="small" title={l.ja_chamado_onde ?? ""}><Badge v={`já chamado${l.ja_chamado_certeza === "provavel" ? "?" : ""}`} kind="warn" /> <span className="muted">{l.ja_chamado_onde}{l.ja_chamado_em ? ` · ${l.ja_chamado_em}` : ""}</span></div>}</td>
                 </tr>
               ))}</tbody>
             </table></div>
@@ -210,6 +220,7 @@ function Gaveta({ id, escreve, fechar, mudou }: { id: string; escreve: boolean; 
               <h1>{l.nome_fantasia || l.razao_social} <Badge v={l.stage} kind={KIND[l.stage]} /></h1>
               <div className="small muted">{l.razao_social} · capital {brl(l.capital_social)} · início {l.inicio_atividade ?? "—"}</div>
               {l.suprimido && <div className="notice">Contato em lista de supressão (opt-out): não vira conta nem é contatado.</div>}
+              <HistoricoBox h={l.historico} em={l.historico_em} />
               <div><strong>Score {l.score}</strong><ul className="small">{l.score_reasons.map((r, i) => <li key={i}>{r}</li>)}</ul></div>
               <div className="small"><strong>CNAEs alvo</strong>: {l.cnaes_alvo.map((c) => `${c.codigo} (peso ${c.peso}) ${c.descricao}`).join(" · ") || "nenhum (entrou por palavra-chave)"}</div>
               <div className="small"><strong>Decisor</strong>: {l.decisor ?? "não identificado"} {l.decisor_qualificacao ? `· ${l.decisor_qualificacao}` : ""}</div>
@@ -290,6 +301,14 @@ function BaseReceita({ onFim }: { onFim: () => void }) {
     catch (x) { setErr((x as ApiError).message); } finally { setBusy(false); }
   }
   const partes = (e?.feitos ?? []).length;
+  async function apolloSync() {
+    setBusy(true); setErr(null);
+    try {
+      const r = await api<{ contatos: number; contas: number; em_sequencia: number; ja_chamados: number }>(`/w/${slug}/apollo/sincronizar`, { method: "POST", body: {} });
+      setErr(`Apollo: ${r.contatos} contatos, ${r.contas} contas, ${r.em_sequencia} em sequência. ${r.ja_chamados} leads já chamados em algum canal.`);
+      onFim();
+    } catch (x) { setErr((x as ApiError).message); } finally { setBusy(false); }
+  }
   return (
     <section className="card" style={{ marginBottom: 16 }}>
       <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
@@ -309,10 +328,27 @@ function BaseReceita({ onFim }: { onFim: () => void }) {
             {Object.entries(e.pipeline.por_setor).map(([v, r]) => `${NOMES[v] ?? v}: ${r.erro ? `erro (${r.erro})` : r.nota ?? `${r.enriquecidos ?? 0} enriquecidos`}`).join(" · ")}
           </div>}
         </div>
-        {can("fronts.write") && !rodando && !e?.outro_workspace &&
-          <button className="btn sm ghost" disabled={busy} onClick={baixar}>{busy ? "Iniciando…" : "Rodar agora"}</button>}
+        <div className="row" style={{ gap: 8 }}>
+          {can("fronts.write") && <button className="btn sm ghost" disabled={busy} onClick={apolloSync}>Sincronizar Apollo</button>}
+          {can("fronts.write") && !rodando && !e?.outro_workspace &&
+            <button className="btn sm ghost" disabled={busy} onClick={baixar}>{busy ? "Iniciando…" : "Rodar agora"}</button>}
+        </div>
       </div>
       {err && <div className="small" role="alert" style={{ color: "var(--danger, #c33)", marginTop: 8 }}>{err}</div>}
     </section>
+  );
+}
+
+
+function HistoricoBox({ h, em }: { h?: Historico; em?: string | null }) {
+  if (!h || !em) return <div className="small muted">Já chamamos? O agente ainda vai checar em todos os canais.</div>;
+  return (
+    <div className={h.chamado ? "notice" : "small"} style={{ marginBottom: 8 }}>
+      <strong>{h.chamado ? `Já chamado${h.certeza === "provavel" ? " (provável)" : ""}${h.ultimo ? ` · último contato ${h.ultimo}` : ""}` :
+        h.conhecido ? "Conhecido, mas nunca chamado" : "Nunca chamado em nenhum canal"}</strong>
+      {!!h.canais?.length && <ul className="small">{h.canais.map((c, i) => <li key={i}>{c.onde}{c.quando ? ` · ${c.quando}` : ""}{c.chamado ? " · chamamos" : " · sem mensagem nossa"}{c.certeza === "provavel" ? " (provável)" : ""}</li>)}</ul>}
+      {h.apollo && <div className="small">Apollo: {h.apollo.nome}{h.apollo.cargo ? ` · ${h.apollo.cargo}` : ""}{h.apollo.linkedin ? <> · <a href={h.apollo.linkedin} target="_blank" rel="noreferrer">LinkedIn</a></> : null}{h.apollo.sequencia ? " · já em sequência no Apollo" : ""}</div>}
+      <div className="small muted">Checado em {em.slice(0, 10)}: Chatwoot (WhatsApp, e-mail, Instagram), executor, CRM e Apollo{h.chatwoot_vivo ? ` · conferido ao vivo no Chatwoot em ${h.chatwoot_vivo.em}` : ""}.</div>
+    </div>
   );
 }

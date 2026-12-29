@@ -125,6 +125,15 @@ def pontuar(lead: ProspectLead, cfg: dict) -> tuple[float, list[str]]:
             add(n, txt)
     if e.get("porte_ate_limite") == "nao":
         add(-30, f"porte {e.get('porte_linkedin')} acima do limite")
+    h = getattr(lead, "historico", None) or {}
+    if h.get("chamado"):
+        onde = ", ".join(sorted({c["onde"] for c in h.get("canais") or [] if c.get("chamado")}))[:120]
+        add(-20 if h.get("certeza") == "certo" else -8,
+            f"já chamado{' (provável)' if h.get('certeza') != 'certo' else ''}: {onde}{' em ' + h['ultimo'] if h.get('ultimo') else ''}")
+    elif h.get("conhecido"):
+        add(0, "já conhecido (" + ", ".join(sorted({c["onde"] for c in h.get("canais") or []}))[:120] + "), nunca chamado")
+    if (h.get("apollo") or {}).get("cargo"):
+        add(3, f"decisor no Apollo: {h['apollo']['cargo']}")
     if lead.suppressed:
         add(-100, "contato em lista de supressão (opt-out)")
     return round(max(min(pts, 100), 0), 1), why

@@ -61,6 +61,19 @@ def inicio(sc: Scope = Depends(scoped())) -> dict:
                        "Chave da Brave guardada." if brave else ("Navegador da Binary plat (até 6 empresas por rodada)." if nav
                        else "Sem busca: a prospecção segue só com telefone, e-mail e sócio da Receita (sem site e LinkedIn)."),
                        f"{base}/prospect", "Abrir prospecção"))
+    from bx.prospect import receita as _rf
+    ap = _rf.rotina_estado().get("apollo") or {}
+    if not tem("apollo_key"):
+        itens.append(_item("apollo", "Apollo (lista e quem já foi chamado)", "atencao",
+                           "Sem chave do Apollo: o cruzamento usa só Chatwoot, WhatsApp, e-mail, executor e CRM.",
+                           f"{base}/integrations", "Guardar chave"))
+    elif ap.get("erro"):
+        itens.append(_item("apollo", "Apollo (lista e quem já foi chamado)", "falta", ap["erro"], f"{base}/integrations", "Trocar chave"))
+    else:
+        itens.append(_item("apollo", "Apollo (lista e quem já foi chamado)", "ok",
+                           f"Lista sincronizada: {ap['contatos']} contatos, {ap['contas']} contas, {ap['em_sequencia']} já em sequência."
+                           if ap.get("contatos") is not None else "Chave guardada; o agente sincroniza a lista na próxima rodada.",
+                           f"{base}/prospect", "Abrir prospecção"))
 
     agora = datetime.now(timezone.utc)
     beat = db.scalar(select(ExecutorBeat).order_by(ExecutorBeat.ultimo.desc()).limit(1))

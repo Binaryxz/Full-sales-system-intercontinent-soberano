@@ -376,8 +376,15 @@ def _executar(http: httpx.Client, e: dict) -> None:
             ws = db.scalar(select(Workspace).where(Workspace.slug == e["workspace"]))
             lote = S.importar(db, ws, regs, "receita_arquivos", f"Receita {mes}", e.get("por") or "receita",
                               {"mes": mes, "candidatos": len(pct[s.v]), "limite": e.get("limite")}, vertical=s.v)
+            db.flush()
+            from bx.db.models import ProspectLead
+            from bx.prospect import contatos
+            hist = contatos.marcar(db, ws, list(db.scalars(select(ProspectLead).where(ProspectLead.batch_id == lote.id))),
+                                   apollo_path=apollo_path())
             db.commit()
-            e["resultado"][s.v] = {"candidatos": len(pct[s.v]), "importados": len(regs), "lote": lote.id, **(lote.stats or {})}
+            lote_hist = hist
+            e["resultado"][s.v] = {"candidatos": len(pct[s.v]), "importados": len(regs), "lote": lote.id, **(lote.stats or {}),
+                                   "ja_chamados": lote_hist["ja_chamados"]}
         _salvar(e)
     for f in pasta().glob("*"):
         if f.name not in ("estado.json",) and not f.name.endswith(".zip"):
@@ -470,6 +477,11 @@ def talvez_enriquecer(db, ws, sincrono: bool = False) -> None:
         from bx.db.models import Workspace
         from bx.db.session import factory
         from bx.prospect import service as S
+        extra = {}
+        try:
+            extra = passos_do_agente(ws.id, vez)
+        except Exception as ex:   # noqa: BLE001
+            extra = {"erro_historico": str(ex)[:200]}
         try:
             with factory()() as s:
                 w = s.scalar(select(Workspace).where(Workspace.id == ws.id))
@@ -477,6 +489,11 @@ def talvez_enriquecer(db, ws, sincrono: bool = False) -> None:
                 s.commit()
         except Exception as ex:   # noqa: BLE001 — falha vira nota na tela; nada é enviado
             res = {"erro": str(ex)[:200]}
+        try:
+            extra |= conferir_finalistas(ws.id, vez)
+        except Exception as ex:   # noqa: BLE001
+            extra["erro_chatwoot"] = str(ex)[:200]
+        res = {**res, **extra}
         r2 = rotina_estado()
         r2.setdefault("por_setor", {})[vez] = {**{k: v for k, v in res.items() if k != "vertical"}, "em": _agora()}
         _rotina_salvar(r2)
@@ -486,3 +503,63 @@ def talvez_enriquecer(db, ws, sincrono: bool = False) -> None:
         return
     _enriq = threading.Thread(target=roda, name="prospect-enriquecer", daemon=True)
     _enriq.start()
+
+
+def apollo_path() -> Path:
+    return pasta() / "apollo.json"
+
+
+APOLLO_INTERVALO_S = 12 * 3600
+
+
+def passos_do_agente(ws_id, vertical: str) -> dict:
+    """Antes de enriquecer: lista do Apollo atualizada (a cada 12 h) e 'já chamamos?' nos leads do setor
+    (novos ou checados há mais de 1 dia)."""
+    from datetime import timedelta
+    from sqlalchemy import or_, select
+    from bx.db.models import ProspectLead, Workspace
+    from bx.db.session import factory
+    from bx.prospect import apollo, contatos
+    out: dict = {}
+    r = rotina_estado()
+    ult = r.get("apollo_em")
+    if apollo.configurado() and (not ult or (datetime.now(timezone.utc) - datetime.fromisoformat(ult)).total_seconds() > APOLLO_INTERVALO_S):
+        r["apollo_em"] = _agora()
+        try:
+            r["apollo"] = apollo.sincronizar(apollo_path())
+        except Exception as ex:   # noqa: BLE001
+            r["apollo"] = {"erro": str(ex)[:200]}
+        _rotina_salvar(r)
+        out["apollo"] = r["apollo"]
+    with factory()() as db:
+        ws = db.get(Workspace, ws_id)
+        velho = datetime.now(timezone.utc) - timedelta(days=1)
+        leads = list(db.scalars(select(ProspectLead).where(
+            ProspectLead.workspace_id == ws_id, ProspectLead.vertical == vertical,
+            ProspectLead.stage.in_(("filtrado", "validado", "enriquecido")),
+            or_(ProspectLead.historico_em.is_(None), ProspectLead.historico_em < velho)).limit(3000)))
+        if leads:
+            out["historico"] = contatos.marcar(db, ws, leads, apollo_path=apollo_path())
+            db.commit()
+    return out
+
+
+def conferir_finalistas(ws_id, vertical: str, limite: int = 15) -> dict:
+    """Leads enriquecidos (prontos para a sua aprovação): confirma ao vivo no Chatwoot, em todas as contas."""
+    from sqlalchemy import select
+    from bx.db.models import ProspectLead, Workspace
+    from bx.db.session import factory
+    from bx.prospect import contatos
+    with factory()() as db:
+        ws = db.get(Workspace, ws_id)
+        cand = [l for l in db.scalars(select(ProspectLead).where(
+            ProspectLead.workspace_id == ws_id, ProspectLead.vertical == vertical, ProspectLead.stage == "enriquecido",
+            ProspectLead.suppressed.is_(False)).order_by(ProspectLead.score.desc()).limit(200))
+            if not (l.historico or {}).get("chatwoot_vivo")][:limite]
+        if not cand:
+            return {}
+        r = contatos.chatwoot_vivo(cand)
+        if "pulado" not in r:
+            contatos.marcar(db, ws, cand, apollo_path=apollo_path())
+        db.commit()
+        return {"chatwoot": r}

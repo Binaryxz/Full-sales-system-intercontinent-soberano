@@ -2062,3 +2062,58 @@ def test_agente_enriquece_revezando_os_setores(app_client, monkeypatch, tmp_path
             receita.talvez_enriquecer(db, b, sincrono=True)
     assert vistos == ["fintech", "agro", "retail", "fintech"]
     assert receita.rotina_estado()["por_setor"]["agro"]["enriquecidos"] == 2
+
+
+def test_ja_chamamos_cruza_todos_os_canais_e_apollo(app_client, monkeypatch, tmp_path):
+    import httpx
+    from datetime import datetime, timezone
+    from bx import cofre
+    from bx.db.models import Conversation, Person, ProspectLead, ScanSnapshot, Workspace
+    from bx.db.session import factory
+    from bx.prospect import apollo, receita
+    monkeypatch.setenv("BX_COFRE", str(tmp_path / "c.json"))
+    monkeypatch.setenv("BX_RECEITA_DIR", str(tmp_path / "rf"))
+    cofre.definir("apollo_key", "chave_apollo_de_teste_123")
+    agora = datetime.now(timezone.utc)
+
+    def apollo_fake(req):
+        assert req.headers["x-api-key"] == "chave_apollo_de_teste_123"
+        if req.url.path.endswith("contacts/search"):
+            return httpx.Response(200, json={"pagination": {"total_pages": 1, "total_entries": 1}, "contacts": [{
+                "name": "Ana Apollo", "title": "CEO", "email": "ana@terceira.com.br", "linkedin_url": "https://linkedin.com/in/ana",
+                "organization_name": "Terceira Pagamentos", "organization": {"primary_domain": "terceira.com.br"},
+                "phone_numbers": [], "emailer_campaign_ids": ["camp1"], "last_activity_date": "2026-11-20"}]})
+        return httpx.Response(200, json={"pagination": {"total_pages": 1}, "accounts": []})
+    monkeypatch.setattr(apollo, "_http_factory", lambda: httpx.Client(transport=httpx.MockTransport(apollo_fake)))
+    assert apollo.verificar() == {"ok": True, "contatos": 1}
+
+    with factory()() as db:
+        b = db.query(Workspace).filter_by(slug="binary").one()
+        p = Person(workspace_id=b.id, name="Contato", phone_e164="+5511912340001")
+        db.add(p)
+        db.flush()
+        db.add(Conversation(workspace_id=b.id, person_id=p.id, channel="whatsapp", system="chatwoot", last_outbound_at=agora))
+        db.add(ScanSnapshot(workspace_id=b.id, source="x", window_days=30, generated_at=agora, created_by="t", summary={},
+                            conversations=[{"account_id": 3, "email": "oi@segunda.com.br", "iniciada_por": "nos", "historico": []}]))
+        base = dict(workspace_id=b.id, vertical="fintech", motivo_match="cnae", stage="validado", match_cnae=0.5)
+        db.add_all([
+            ProspectLead(cnpj="91000000000101", razao_social="PRIMEIRA PAGAMENTOS LTDA", phone_e164="+5511912340001",
+                         phones=[{"e164": "+551112340001"}], **base),                                     # WhatsApp (sem/ com 9)
+            ProspectLead(cnpj="91000000000202", razao_social="SEGUNDA PAG LTDA", email="oi@segunda.com.br", phones=[], **base),
+            ProspectLead(cnpj="91000000000303", razao_social="TERCEIRA PAGAMENTOS LTDA", phones=[], **base),  # Apollo
+            ProspectLead(cnpj="91000000000404", razao_social="QUARTA NUNCA CHAMADA LTDA", phones=[], **base)])
+        db.commit()
+    d = login(app_client, "diretor@binaryxz.com")
+    r = d.post("/api/w/binary/apollo/sincronizar", headers=H)
+    assert r.status_code == 200, r.text
+    assert r.json()["em_sequencia"] == 1 and r.json()["ja_chamados"] >= 3
+    assert "ana@" not in receita.apollo_path().read_text()                         # e-mail só como hash
+    itens = {l["cnpj"]: l for l in d.get("/api/w/binary/prospect/leads?vertical=fintech&limite=200&q=9100000000").json()["itens"]}
+    assert itens["91000000000101"]["ja_chamado"] and "Chatwoot" in itens["91000000000101"]["ja_chamado_onde"]
+    assert itens["91000000000202"]["ja_chamado"] and "conta 3" in itens["91000000000202"]["ja_chamado_onde"]
+    assert itens["91000000000303"]["ja_chamado"] and "Apollo" in itens["91000000000303"]["ja_chamado_onde"]
+    assert not itens["91000000000404"]["ja_chamado"]
+    nunca = d.get("/api/w/binary/prospect/leads?vertical=fintech&chamado=false&limite=200&q=9100000000").json()["itens"]
+    assert [l["cnpj"] for l in nunca] == ["91000000000404"]
+    det = d.get(f"/api/w/binary/prospect/leads/{itens['91000000000303']['id']}").json()
+    assert det["historico"]["apollo"]["cargo"] == "CEO" and any("já chamado" in x for x in det["score_reasons"])
