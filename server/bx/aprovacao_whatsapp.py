@@ -22,6 +22,7 @@ from bx import cofre
 
 GRAPH = "https://graph.facebook.com/v21.0"
 URL_APP = os.environ.get("BX_PUBLIC_URL", "https://bxsales.app.runonflux.io")
+NUMERO_PADRAO = "+5511970642908"           # WhatsApp do dono, pedido por ele; o cofre sobrepõe
 MODELO_PADRAO = "bx_aprovacao_dono:pt_BR"   # modelo UTILITY criado na WABA Binary XZ Europe ("-" no cofre desliga)
 _ultimo: dict[str, float] = {}          # anti-spam: mesma chave no máximo a cada 10 min
 _lock = threading.Lock()
@@ -30,7 +31,10 @@ enviados: list[dict] = []               # últimos avisos (sem número), para a 
 
 
 def _numero() -> str | None:
-    n = re.sub(r"\D", "", cofre.get("aprovacao_whatsapp") or "")
+    v = cofre.get("aprovacao_whatsapp") or NUMERO_PADRAO
+    if v.strip() == "-":            # "-" no cofre desliga os avisos
+        return None
+    n = re.sub(r"\D", "", v)
     return n if 10 <= len(n) <= 15 else None
 
 

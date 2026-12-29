@@ -1577,7 +1577,9 @@ def test_aviso_whatsapp_de_aprovacao(monkeypatch):
                 return NS(status_code=400, content=b"x", json=lambda: {"error": {"code": 131047, "message": "Re-engagement message"}})
             return NS(status_code=200, content=b"x", json=lambda: {"messages": [{"id": "wamid.1"}]})
     monkeypatch.setattr(aw, "_http_factory", lambda: C())
-    aw.avisar("t1", "teste", "resumo", "/w/binary/ia-geral")          # sem número: não manda nada
+    assert aw._numero() == "5511970642908"                           # número padrão do dono
+    monkeypatch.setenv("BX_APROVACAO_WHATSAPP", "-")                  # "-" desliga
+    aw.avisar("t1", "teste", "resumo", "/w/binary/ia-geral")
     assert not chamadas
     monkeypatch.setenv("BX_APROVACAO_WHATSAPP", "+55 11 90000-0000")
     monkeypatch.setenv("BX_META_TOKEN", "tok-teste-123456789")
