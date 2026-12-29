@@ -18,7 +18,7 @@ def estado(sc: Scope = Depends(scoped())) -> dict:
     e = receita.estado()
     if e.get("workspace") not in (None, sc.ws.slug):
         return {"rodando": e.get("rodando"), "outro_workspace": True}
-    return {k: v for k, v in e.items() if k != "por"}
+    return {k: v for k, v in e.items() if k != "por"} | {"pipeline": receita.rotina_estado(), "automatico": sc.ws.slug in receita.workspaces_auto()}
 
 
 class BaixarIn(BaseModel):

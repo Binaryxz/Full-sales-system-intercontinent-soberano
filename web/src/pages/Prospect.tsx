@@ -262,7 +262,9 @@ function Gaveta({ id, escreve, fechar, mudou }: { id: string; escreve: boolean; 
 
 
 type EstadoReceita = { rodando?: boolean; interrompido?: boolean; fase?: string; arquivo?: string | null; mes?: string; erro?: string;
-  inicio?: string; fim?: string; feitos?: string[]; verticais?: string[]; outro_workspace?: boolean;
+  inicio?: string; fim?: string; feitos?: string[]; verticais?: string[]; outro_workspace?: boolean; automatico?: boolean;
+  pipeline?: { enriquecendo?: boolean; vertical?: string; ultima?: string;
+    por_setor?: Record<string, { enriquecidos?: number; pendentes?: number; nota?: string; erro?: string; modo?: string; via?: string; em?: string }> };
   resultado?: Record<string, { candidatos: number; importados: number; novos?: number; atualizados?: number }> };
 
 const NOMES: Record<string, string> = { fintech: "Fintech", agro: "Agro", retail: "Retail" };
@@ -292,18 +294,23 @@ function BaseReceita({ onFim }: { onFim: () => void }) {
     <section className="card" style={{ marginBottom: 16 }}>
       <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         <div>
-          <strong>Base da Receita Federal</strong>
+          <strong>Pipeline do agente · Receita Federal → filtro do setor → decisor e telefone → enriquecimento → sua aprovação</strong>
           <div className="small muted" role="status">
             {!e ? "…" : e.outro_workspace ? "Rodando para outro workspace." :
-              rodando ? `Rodando (${e.mes ?? "último mês"}): ${e.fase}${e.arquivo ? ` · ${e.arquivo}` : ""} · ${partes} de 30 partes.` :
-              e.fase === "erro" ? `Parou com erro: ${e.erro}. Clique para tentar de novo (continua de onde parou).` :
-              e.interrompido ? `Parou no meio (${e.fase}). Clique para continuar de onde parou.` :
-              e.fase === "concluido" ? `Base de ${e.mes} importada: ${Object.entries(e.resultado ?? {}).map(([v, r]) => `${NOMES[v] ?? v} ${r.importados} (de ${r.candidatos})`).join(", ")}. Todo mês, a base nova é baixada sozinha.` :
-              "Ainda não baixada. O sistema baixa direto da Receita, filtra os setores e importa os leads."}
+              rodando ? `Agente baixando a base ${e.mes ?? "do último mês"}: ${e.fase}${e.arquivo ? ` · ${e.arquivo}` : ""} · ${partes} de 30 partes.` :
+              e.fase === "erro" ? `A última tentativa parou com erro (${e.erro}). O agente tenta de novo sozinho.` :
+              e.interrompido ? "O download parou no meio; o agente retoma sozinho de onde parou." :
+              e.fase === "concluido" ? `Base ${e.mes} importada: ${Object.entries(e.resultado ?? {}).map(([v, r]) => `${NOMES[v] ?? v} ${r.importados} (de ${r.candidatos})`).join(", ")}. Base nova: o agente baixa sozinho todo mês.` :
+              e.automatico ? "O agente baixa a base da Receita sozinho (verifica a cada 12 h) e segue o pipeline em cada setor." :
+              "Rotina automática desligada para este workspace."}
           </div>
+          {e?.pipeline?.por_setor && <div className="small muted">
+            {e.pipeline.enriquecendo ? `Enriquecendo agora: ${NOMES[e.pipeline.vertical ?? ""] ?? e.pipeline.vertical}. ` : ""}
+            {Object.entries(e.pipeline.por_setor).map(([v, r]) => `${NOMES[v] ?? v}: ${r.erro ? `erro (${r.erro})` : r.nota ?? `${r.enriquecidos ?? 0} enriquecidos`}`).join(" · ")}
+          </div>}
         </div>
         {can("fronts.write") && !rodando && !e?.outro_workspace &&
-          <button className="btn sm" disabled={busy} onClick={baixar}>{busy ? "Iniciando…" : e?.interrompido || e?.fase === "erro" ? "Continuar download" : "Baixar da Receita agora"}</button>}
+          <button className="btn sm ghost" disabled={busy} onClick={baixar}>{busy ? "Iniciando…" : "Rodar agora"}</button>}
       </div>
       {err && <div className="small" role="alert" style={{ color: "var(--danger, #c33)", marginTop: 8 }}>{err}</div>}
     </section>

@@ -2046,3 +2046,19 @@ def test_rotina_da_receita_so_no_workspace_certo_e_respeita_kill_switch(app_clie
         receita.talvez_automatico(db, b)
         assert len(chamadas) == 1                               # no máximo a cada 12 h
         db.rollback()
+
+
+def test_agente_enriquece_revezando_os_setores(app_client, monkeypatch, tmp_path):
+    from bx.prospect import receita, service as S
+    from bx.db.models import Workspace
+    from bx.db.session import factory
+    monkeypatch.setenv("BX_RECEITA_DIR", str(tmp_path / "rf"))
+    monkeypatch.setattr(receita, "INTERVALO_ENRIQ_S", 0)
+    vistos = []
+    monkeypatch.setattr(S, "enriquecer", lambda db, ws, sf, vertical=None, **k: vistos.append(vertical) or {"enriquecidos": 2, "vertical": vertical})
+    with factory()() as db:
+        b = db.query(Workspace).filter_by(slug="binary").one()
+        for _ in range(4):
+            receita.talvez_enriquecer(db, b, sincrono=True)
+    assert vistos == ["fintech", "agro", "retail", "fintech"]
+    assert receita.rotina_estado()["por_setor"]["agro"]["enriquecidos"] == 2

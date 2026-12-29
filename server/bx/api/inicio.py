@@ -93,8 +93,12 @@ def inicio(sc: Scope = Depends(scoped())) -> dict:
     rf = receita.estado()
     if rf.get("rodando"):
         det = f"Baixando da Receita ({rf.get('mes') or 'último mês'}): {rf.get('fase')}, {len(rf.get('feitos') or [])} de 30 partes."
+    elif vazias and ws.slug in receita.workspaces_auto():
+        det = (f"Sem base ainda: {', '.join(vazias)}. O agente baixa da Receita sozinho e segue o pipeline "
+               "(filtro, decisor, telefone, enriquecimento); você só aprova no fim.")
+        vazias = [] if rf.get("fase") != "erro" else vazias
     elif vazias:
-        det = f"Sem base: {', '.join(vazias)}. Em Prospecção, clique em Baixar da Receita agora (o sistema baixa e filtra sozinho)."
+        det = f"Sem base: {', '.join(vazias)}. Em Prospecção, clique em Rodar agora."
     else:
         det = f"Leads: {', '.join(f'{k} {v}' for k, v in sorted(por_v.items()))}."
     itens.append(_item("prospeccao", "Prospecção (base de CNPJ)", "atencao" if vazias or rf.get("rodando") else "ok", det,

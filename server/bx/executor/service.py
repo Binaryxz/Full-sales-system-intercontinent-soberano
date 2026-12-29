@@ -622,6 +622,7 @@ def tick(db: Db, agora: datetime | None = None, plat_factory=None) -> dict:
         try:
             from bx.prospect import receita
             receita.talvez_automatico(db, ws)
+            receita.talvez_enriquecer(db, ws)
         except Exception:   # noqa: BLE001 — a Receita fora do ar nunca para o heartbeat
             pass
         plat = None

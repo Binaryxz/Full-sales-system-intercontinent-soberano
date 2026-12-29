@@ -423,3 +423,66 @@ def talvez_automatico(db, ws) -> None:
     if (e.get("meses_importados") or {}).get(ws.slug) == novo:
         return
     iniciar(ws.slug, "agente:receita", novo)
+
+
+# ------------------------------------------------------------------ pipeline do agente (depois da base importada)
+
+INTERVALO_ENRIQ_S = 20 * 60
+_enriq: threading.Thread | None = None
+
+
+def rotina_estado() -> dict:
+    try:
+        r = json.loads((pasta() / "rotina.json").read_text())
+    except (OSError, ValueError):
+        r = {}
+    r["enriquecendo"] = bool(_enriq and _enriq.is_alive())
+    return r
+
+
+def _rotina_salvar(r: dict) -> None:
+    r = {k: v for k, v in r.items() if k != "enriquecendo"}
+    (pasta() / "rotina.json").write_text(json.dumps(r, ensure_ascii=False, default=str))
+
+
+def talvez_enriquecer(db, ws, sincrono: bool = False) -> None:
+    """O agente segue o pipeline do Fintech OS em cada setor: os leads que a Receita trouxe (já com CNAE, decisor e
+    telefone validado) são enriquecidos com fonte em lotes, revezando os setores, a cada 20 min, em segundo plano.
+    Respeita o modo da prospecção (on = busca de verdade) e o kill switch; a aprovação final continua do dono."""
+    global _enriq
+    from bx.settings import get_settings
+    if not sincrono and (get_settings().env in ("test", "dev") or ws.is_demo or ws.slug not in workspaces_auto()):
+        return
+    if (_enriq and _enriq.is_alive()) or (_thread and _thread.is_alive()):
+        return
+    r = rotina_estado()
+    ult = r.get("ultima")
+    if ult and (datetime.now(timezone.utc) - datetime.fromisoformat(ult)).total_seconds() < INTERVALO_ENRIQ_S:
+        return
+    setores = list(P.PERFIS)
+    vez = setores[(setores.index(r["vertical"]) + 1) % len(setores)] if r.get("vertical") in setores else setores[0]
+    r.update(ultima=_agora(), vertical=vez)
+    _rotina_salvar(r)
+
+    def roda():
+        from sqlalchemy import select
+        from bx.api.prospect import search_factory
+        from bx.db.models import Workspace
+        from bx.db.session import factory
+        from bx.prospect import service as S
+        try:
+            with factory()() as s:
+                w = s.scalar(select(Workspace).where(Workspace.id == ws.id))
+                res = S.enriquecer(s, w, search_factory, vertical=vez)
+                s.commit()
+        except Exception as ex:   # noqa: BLE001 — falha vira nota na tela; nada é enviado
+            res = {"erro": str(ex)[:200]}
+        r2 = rotina_estado()
+        r2.setdefault("por_setor", {})[vez] = {**{k: v for k, v in res.items() if k != "vertical"}, "em": _agora()}
+        _rotina_salvar(r2)
+
+    if sincrono:
+        roda()
+        return
+    _enriq = threading.Thread(target=roda, name="prospect-enriquecer", daemon=True)
+    _enriq.start()
