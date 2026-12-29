@@ -46,14 +46,21 @@ def inicio(sc: Scope = Depends(scoped())) -> dict:
     itens.append(canal("chatwoot", "Chatwoot (conversas)", "chatwoot_token", "chatwoot", "Falta o token do Chatwoot."))
     itens.append(canal("whatsapp", "WhatsApp (Meta)", "meta_token", "meta_whatsapp", "Falta o token da Meta."))
 
-    smtp = all(tem(n) for n in ("smtp_host", "smtp_user", "smtp_password"))
-    itens.append(_item("email", "E-mail (Zoho SMTP)", "atencao" if smtp else "falta",
-                       "Dados do SMTP guardados. O envio de e-mail pelo sistema ainda não está pronto." if smtp
-                       else "Faltam servidor, usuário e senha de app do Zoho no cofre.", f"{base}/integrations", "Pôr no cofre"))
-    itens.append(_item("busca", "Busca na internet (enriquecer leads)", "ok" if (s.brave_key or tem("brave_key")) else "atencao",
-                       "Chave da Brave guardada." if (s.brave_key or tem("brave_key"))
-                       else "Sem a Brave: a prospecção segue só com telefone, e-mail e sócio da Receita (sem site e LinkedIn).",
-                       f"{base}/integrations", "Pôr a chave"))
+    from bx import email_zoho
+    me = modos.get("email", "off")
+    if not email_zoho.configurado():
+        itens.append(_item("email", "E-mail (Zoho)", "falta", "Faltam as chaves da API do Zoho no cofre.", f"{base}/integrations", "Pôr no cofre"))
+    else:
+        itens.append(_item("email", "E-mail (Zoho)", "ok" if me == "on" else "atencao",
+                           f"Chaves do Zoho guardadas · integração email em {me}. Use \"Verificar Zoho\" e \"Enviar teste para mim\" em Integrações."
+                           + ("" if me == "on" else " Só sai e-mail aprovado e com a integração em on."),
+                           f"{base}/integrations", "Testar e-mail"))
+    from bx.prospect import agente_plat
+    brave, nav = bool(s.brave_key or tem("brave_key")), agente_plat.disponivel()
+    itens.append(_item("busca", "Busca na internet (enriquecer leads)", "ok" if (brave or nav) else "atencao",
+                       "Chave da Brave guardada." if brave else ("Navegador da Binary plat (até 6 empresas por rodada)." if nav
+                       else "Sem busca: a prospecção segue só com telefone, e-mail e sócio da Receita (sem site e LinkedIn)."),
+                       f"{base}/prospect", "Abrir prospecção"))
 
     agora = datetime.now(timezone.utc)
     beat = db.scalar(select(ExecutorBeat).order_by(ExecutorBeat.ultimo.desc()).limit(1))

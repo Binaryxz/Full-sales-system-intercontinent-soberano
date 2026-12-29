@@ -131,6 +131,7 @@ function Cofre() {
         </label>
         <span className="small muted">Cada token é testado no serviço antes de ser guardado; só o que funciona entra. Nada volta para a tela.</span>
       </div>
+      <EmailZoho />
       {q.data && (
         <div className="tablewrap"><table>
           <thead><tr><th>Item</th><th>Estado</th><th>Novo valor</th><th /></tr></thead>
@@ -211,5 +212,27 @@ export default function Integrations() {
       </Async>
       {err && <ErrorBox e={err} />}
     </Page>
+  );
+}
+
+
+function EmailZoho() {
+  const { slug } = useWs();
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function chamar(o: "verificar" | "teste") {
+    setBusy(true); setMsg(null);
+    try {
+      const r = await api<{ ok: boolean; erro?: string; remetente?: string }>(`/w/${slug}/email/${o}`, { method: "POST" });
+      setMsg(r.ok ? (o === "verificar" ? `Zoho conectado. Remetente: ${r.remetente ?? "—"}.` : "E-mail de teste enviado para você. Confira a caixa de entrada.") : `Zoho: ${r.erro}`);
+    } catch (e) { setMsg(`Falhou: ${(e as ApiError).message}`); } finally { setBusy(false); }
+  }
+  return (
+    <div className="row" style={{ gap: 8, margin: "0 0 12px", flexWrap: "wrap", alignItems: "center" }}>
+      <strong className="small">E-mail (Zoho)</strong>
+      <button className="btn ghost sm" disabled={busy} onClick={() => chamar("verificar")}>Verificar Zoho</button>
+      <button className="btn ghost sm" disabled={busy} onClick={() => chamar("teste")}>Enviar teste para mim</button>
+      {msg && <span className="small" role="status">{msg}</span>}
+    </div>
   );
 }

@@ -239,6 +239,9 @@ def no_icp(r: dict, cfg: dict) -> bool:
 
 # ----------------------------------------------------------------------------- enriquecimento
 
+AGENTE_POR_VEZ, AGENTE_PARALELO = 6, 2   # dois navegadores na plat
+
+
 def enriquecer(db: Db, ws: Workspace, search_factory, juiz=None, limite: int | None = None, ids: list | None = None,
                vertical: str | None = None) -> dict:
     """Roda o enriquecimento nos melhores leads ainda não enriquecidos. off → nada; dry_run → só diz o que buscaria."""
@@ -259,13 +262,25 @@ def enriquecer(db: Db, ws: Workspace, search_factory, juiz=None, limite: int | N
         return {"modo": m, "pendentes": len(leads), "enriquecidos": 0,
                 "nota": f"{m}: buscaria até {4 * len(leads)} consultas públicas para {len(leads)} empresas; nada enviado"}
     search = search_factory()
-    if search is None:
-        return {"modo": "sem_chave", "pendentes": len(leads), "enriquecidos": 0, "nota": "sem busca na internet (chave da Brave no cofre): os leads seguem com telefone, e-mail e sócio da Receita"}
+    from bx.prospect import agente_plat
     from bx.prospect.enrich import Lead, investigar
+    via = "brave"
+    if search is None:
+        if not agente_plat.disponivel():
+            return {"modo": "sem_chave", "pendentes": len(leads), "enriquecidos": 0,
+                    "nota": "sem busca na internet (Brave ou navegador da Binary plat): os leads seguem com telefone, e-mail e sócio da Receita"}
+        via = "plat_navegador"
+        leads = leads[:AGENTE_POR_VEZ]   # o agente leva 1 a 2 min por empresa: lotes pequenos, o resto fica para a próxima rodada
+        from concurrent.futures import ThreadPoolExecutor
+        alvos = [Lead(l.razao_social, l.nome_fantasia, l.municipio, l.uf, l.decisor_nome) for l in leads]
+        with ThreadPoolExecutor(max_workers=AGENTE_PARALELO) as ex:
+            achados = list(ex.map(lambda x: agente_plat.investigar_agente(x, cfg.get("max_funcionarios"),
+                                                                           cfg.get("buscar_decisor", True)), alvos))
     feitos = descartados = 0
-    for l in leads:
-        e = investigar(Lead(l.razao_social, l.nome_fantasia, l.municipio, l.uf, l.decisor_nome), search,
-                       cfg.get("max_funcionarios"), cfg.get("buscar_decisor", True), juiz)
+    for i, l in enumerate(leads):
+        e = achados[i] if via == "plat_navegador" else investigar(
+            Lead(l.razao_social, l.nome_fantasia, l.municipio, l.uf, l.decisor_nome), search,
+            cfg.get("max_funcionarios"), cfg.get("buscar_decisor", True), juiz)
         l.enrichment, l.enriched_at = e, datetime.now(timezone.utc)
         if l.stage in ("filtrado", "validado"):
             l.stage = "enriquecido"
@@ -276,7 +291,7 @@ def enriquecer(db: Db, ws: Workspace, search_factory, juiz=None, limite: int | N
     _supressao(db, ws, leads)
     for l in leads:
         l.score, l.score_reasons = pontuar(l, icp(db, ws, l.vertical))
-    return {"modo": m, "pendentes": 0, "enriquecidos": feitos, "descartados_porte": descartados, "vertical": vertical}
+    return {"modo": m, "pendentes": 0, "enriquecidos": feitos, "descartados_porte": descartados, "vertical": vertical, "via": via}
 
 
 # ----------------------------------------------------------------------------- decisão humana

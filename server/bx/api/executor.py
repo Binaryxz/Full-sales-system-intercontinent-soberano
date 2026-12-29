@@ -400,7 +400,7 @@ def decidir_acao(aid: str, body: AcaoDecisaoIn, sc: EScope = Depends(escopo("exe
         raise HTTPException(409, f"ação está {x.status}")
     if not body.aprovar and not body.motivo:
         raise HTTPException(422, "rejeição precisa de motivo (vira aprendizado para a análise)")
-    if body.texto and x.tipo == "mensagem":
+    if body.texto and x.tipo in ("mensagem", "email"):
         if S.PROIBIDO.search(S._norm(body.texto)):
             raise HTTPException(422, "texto tem promessa falsa (interesse/cadastro/pedido que a pessoa não fez)")
         x.conteudo = {**x.conteudo, "texto_original": x.conteudo.get("texto"), "texto": body.texto}

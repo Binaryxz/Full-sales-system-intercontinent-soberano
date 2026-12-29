@@ -614,6 +614,11 @@ def tick(db: Db, agora: datetime | None = None, plat_factory=None) -> dict:
             _avisar_pendentes(db, ws)
         except Exception:   # noqa: BLE001 — aviso nunca para o heartbeat
             pass
+        try:
+            from bx import email_zoho
+            email_zoho.despachar(db, ws)
+        except Exception:   # noqa: BLE001 — e-mail nunca para o heartbeat
+            pass
         plat = None
         for a in do_workspace(ws.slug):
             m = modo(db, ws, a["id"])

@@ -46,6 +46,7 @@ EXTRAS = [
     (("ZOHO_CLIENT_SECRET",), "zoho_client_secret", "Zoho · client secret", True),
     (("ZOHO_REFRESH_TOKEN",), "zoho_refresh_token", "Zoho · refresh token", True),
     (("ZOHO_ACCOUNT_ID",), "zoho_conta", "Zoho · conta", False),
+    (("ZOHO_DC",), "zoho_dc", "Zoho · região da conta (com, eu, in...)", False),
     (("ELEVENLABS_API_KEY",), "elevenlabs_key", "ElevenLabs · chave da API (voz dos vídeos)", True),
     (("APIFY_TOKEN",), "apify_token", "Apify · token (coleta)", True),
     (("APOLLO_API_KEY",), "apollo_key", "Apollo · chave (prospecção)", True),

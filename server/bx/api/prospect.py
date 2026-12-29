@@ -231,3 +231,56 @@ def exportar(stage: str = "aprovado", sc: Scope = Depends(scoped("prospect.write
     audit(sc.db, sc.user.email, "prospect.exportar", workspace_id=sc.ws.id, detail={"stage": stage, "linhas": len(rows)})
     return Response(S.exportar_csv(rows), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="leads_{stage}.csv"'})
+
+
+# ----------------------------------------------------------------------------- e-mail (fila de aprovação)
+
+class EmailIn(BaseModel):
+    assunto: str = Field(min_length=3, max_length=200)
+    texto: str = Field(min_length=10, max_length=4000)
+
+
+@router.post("/w/{ws_slug}/prospect/leads/{lid}/email")
+def email_lead(lid: str, body: EmailIn, sc: Scope = Depends(scoped("prospect.write"))):
+    """Põe um e-mail na fila do executor, esperando o dono aprovar. Nada sai daqui."""
+    from datetime import datetime, timedelta, timezone
+    from bx.db.models import ExecAction
+    from bx.executor import service as EX
+    l = _lead(sc, lid)
+    if not l.email:
+        raise HTTPException(422, "lead sem e-mail")
+    if l.suppressed:
+        raise HTTPException(409, "contato em lista de supressão")
+    if EX.PROIBIDO.search(EX._norm(body.texto)):
+        raise HTTPException(422, "texto tem promessa falsa (interesse/cadastro/pedido que a pessoa não fez)")
+    atu = {"agro": "prospeccao_agro", "retail": "prospeccao_retail"}.get(l.vertical, "prospeccao_br")
+    x = ExecAction(workspace_id=sc.ws.id, atuacao=atu, tipo="email", risco="R2", destino_ref=f"lead:{l.id}",
+                   status="aguardando_aprovacao", expira_em=datetime.now(timezone.utc) + timedelta(days=3),
+                   conteudo={"assunto": body.assunto, "texto": body.texto, "empresa": l.nome_fantasia or l.razao_social,
+                             "vertical": l.vertical}, resultado={})
+    sc.db.add(x)
+    sc.db.flush()
+    audit(sc.db, sc.user.email, "prospect.email_rascunho", workspace_id=sc.ws.id, target=str(x.id))
+    sc.db.commit()
+    return {"id": str(x.id), "status": x.status}
+
+
+@router.post("/w/{ws_slug}/email/verificar")
+def email_verificar(sc: Scope = Depends(scoped("prospect.write"))):
+    from bx import email_zoho
+    return email_zoho.verificar()
+
+
+@router.post("/w/{ws_slug}/email/teste")
+def email_teste(sc: Scope = Depends(scoped("prospect.write"))):
+    """Envia um e-mail de teste só para quem clicou (o próprio dono). Não toca em contato nenhum."""
+    from bx import email_zoho
+    try:
+        email_zoho.enviar(sc.user.email, "bxsales: teste de e-mail", "Se você recebeu isto, o envio pelo Zoho está funcionando.")
+    except Exception as e:   # noqa: BLE001
+        audit(sc.db, sc.user.email, "email.teste_falhou", workspace_id=sc.ws.id)
+        sc.db.commit()
+        return {"ok": False, "erro": str(e)[:300]}
+    audit(sc.db, sc.user.email, "email.teste", workspace_id=sc.ws.id)
+    sc.db.commit()
+    return {"ok": True}

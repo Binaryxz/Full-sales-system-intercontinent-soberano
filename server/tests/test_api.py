@@ -1759,3 +1759,130 @@ def test_cofre_le_smtp_do_zoho_e_ignora_linhas_vazias():
     c = cofre.candidatos("x.env", env)
     assert c["smtp_host"] == ["smtp.zoho.com"] and c["smtp_port"][0] == "465" and c["smtp_password"] == ["Ab3dEf6hIj9k"]
     assert "evolution_url" not in c and c["chatwoot_conta"][0] == "8"
+
+
+def _cofre_zoho(tmp_path, monkeypatch):
+    monkeypatch.setenv("BX_COFRE", str(tmp_path / "c.json"))
+    from bx import cofre
+    for k, v in (("zoho_client_id", "1000.CLIENTEIDFALSO"), ("zoho_client_secret", "segredo-falso-123456"),
+                 ("zoho_refresh_token", "1000.refresh.falso.123456789")):
+        cofre.definir(k, v)
+
+
+def test_email_zoho_fila_dry_run_on_e_supressao(app_client, tmp_path, monkeypatch):
+    import httpx
+    from sqlalchemy import select
+    from bx import email_zoho
+    from bx.db.models import ExecAction, Suppression, Workspace
+    from bx.db.session import factory
+    from bx.policy.suppression import key_hash
+    _cofre_zoho(tmp_path, monkeypatch)
+    email_zoho._cache.clear()
+    enviados = []
+
+    def zoho(req: httpx.Request):
+        assert "refresh" not in str(req.url) and "segredo" not in str(req.url)        # segredo nunca na URL
+        if req.url.path.endswith("/oauth/v2/token"):
+            return httpx.Response(200, json={"access_token": "tok", "expires_in": 3600})
+        if req.url.path == "/api/accounts":
+            return httpx.Response(200, json={"data": [{"accountId": "77", "primaryEmailAddress": "vendas@bx.test"}]})
+        enviados.append(__import__("json").loads(req.content))
+        return httpx.Response(200, json={"status": {"code": 200}})
+    monkeypatch.setattr(email_zoho, "_http_factory", lambda: httpx.Client(transport=httpx.MockTransport(zoho)))
+    from datetime import datetime, timezone
+    from bx.db.models import KillSwitchRow
+    with factory()() as db:   # outro teste pode ter deixado um kill switch ativo: aqui começamos sem
+        for k in db.scalars(select(KillSwitchRow).where(KillSwitchRow.released_at.is_(None))):
+            k.released_at, k.released_by = datetime.now(timezone.utc), "teste"
+        db.commit()
+    d = login(app_client, "diretor@binaryxz.com")
+    assert d.post("/api/w/binary/email/verificar", headers=H).json() == {"ok": True, "remetente": "ve•••@bx.test"}
+    d.post("/api/w/binary/prospect/importar", files={"arquivo": ("leads.csv", LEADS_CSV, "text/csv")}, headers=H)
+    pag = next(i for i in d.get("/api/w/binary/prospect/leads").json()["itens"] if i["cnpj"].startswith("1111"))
+    r = d.post(f"/api/w/binary/prospect/leads/{pag['id']}/email", json={"assunto": "Olá", "texto": "vimos seu interesse em nós"}, headers=H)
+    assert r.status_code == 422                                                       # promessa falsa barrada
+    r = d.post(f"/api/w/binary/prospect/leads/{pag['id']}/email", json={"assunto": "Pagamentos", "texto": "Oi, sou da Binary XZ, posso mostrar?"}, headers=H)
+    aid = r.json()["id"]
+    assert d.post(f"/api/w/binary/executor/outbox/{aid}/decisao", json={"aprovar": True}, headers=H).status_code == 200
+    with factory()() as db:
+        ws = db.scalar(select(Workspace).where(Workspace.slug == "binary"))
+        assert email_zoho.despachar(db, ws)["trava"] == "integração email desligada" and not enviados
+        db.commit()
+    d.patch("/api/w/binary/integrations/email", json={"mode": "dry_run", "reason": "teste"}, headers=H)
+    with factory()() as db:
+        ws = db.scalar(select(Workspace).where(Workspace.slug == "binary"))
+        assert "dry_run" in email_zoho.despachar(db, ws)["trava"] and not enviados
+        db.commit()
+    d.patch("/api/w/binary/integrations/email", json={"mode": "on", "reason": "teste"}, headers=H)
+    with factory()() as db:
+        ws = db.scalar(select(Workspace).where(Workspace.slug == "binary"))
+        assert email_zoho.despachar(db, ws) == {"enviados": 1, "falhas": 0}
+        db.commit()
+        x = db.get(ExecAction, __import__("uuid").UUID(aid))
+        assert x.status == "enviado"
+    assert enviados[0]["toAddress"] == "contato@pagfacil.com.br" and enviados[0]["subject"] == "Pagamentos"
+    # supressão depois da aprovação: não sai
+    r = d.post(f"/api/w/binary/prospect/leads/{pag['id']}/email", json={"assunto": "De novo", "texto": "Oi, segue o material combinado."}, headers=H)
+    aid2 = r.json()["id"]
+    d.post(f"/api/w/binary/executor/outbox/{aid2}/decisao", json={"aprovar": True}, headers=H)
+    with factory()() as db:
+        ws = db.scalar(select(Workspace).where(Workspace.slug == "binary"))
+        db.add(Suppression(workspace_id=ws.id, channel="*", key_hash=key_hash("contato@pagfacil.com.br"), key_hint="•", reason="opt-out", source="t"))
+        db.commit()
+        assert email_zoho.despachar(db, ws) == {"enviados": 0, "falhas": 1}
+        db.commit()
+    assert len(enviados) == 1
+    d.patch("/api/w/binary/integrations/email", json={"mode": "off", "reason": "fim do teste"}, headers=H)
+
+
+def test_enriquecimento_pelo_navegador_da_plat_so_aceita_o_que_foi_aberto(monkeypatch, tmp_path):
+    import httpx, json as J
+    from bx.prospect import agente_plat
+    from bx.prospect.enrich import Lead
+    monkeypatch.setenv("BX_COFRE", str(tmp_path / "c.json"))
+    from bx import cofre
+    cofre.definir("binary_plat_key", "bx_chave_falsa_1234567890")
+    pedidos = []
+
+    def plat(req: httpx.Request):
+        corpo = J.loads(req.content)
+        pedidos.append(corpo)
+        evs = [{"passo": 1, "ferramenta": "navegador", "args": {"url": "https://coopvale.com.br/contato"},
+                "resultado": "Cooperativa Vale Verde · Fale conosco (65) 3549-1234 · linkedin.com/company/coopvale"},
+               {"passo": 2, "texto": json_final, "concluido": True}]
+        txt = "".join(f"data: {J.dumps(e)}\n\n" for e in evs) + "data: [DONE]\n\n"
+        return httpx.Response(200, text=txt, headers={"content-type": "text/event-stream"})
+    json_final = J.dumps({"site_oficial": "https://coopvale.com.br", "fonte_site": "https://coopvale.com.br/contato",
+                          "telefone_comercial": "(65) 3549-1234", "fonte_telefone": "https://coopvale.com.br/contato",
+                          "whatsapp_publico": "(65) 99999-0000", "fonte_whatsapp": "https://inventado.com.br",
+                          "linkedin_empresa": "https://www.linkedin.com/company/coopvale", "funcionarios": "201-500",
+                          "linkedin_decisor": "https://www.linkedin.com/in/inventado"})
+    monkeypatch.setattr(agente_plat, "_http_factory", lambda: httpx.Client(transport=httpx.MockTransport(plat)))
+    assert agente_plat.disponivel()
+    e = agente_plat.investigar_agente(Lead("COOPERATIVA AGROPECUARIA VALE VERDE", "COOPVALE", "Sorriso", "MT", "JOAO"), 2000, True)
+    assert pedidos[0]["usar_carteira"] is False and pedidos[0]["usar_conectores"] is False and pedidos[0]["usar_navegador"] is True
+    assert "@" not in pedidos[0]["objetivo"]
+    assert e["site_oficial"] == "https://coopvale.com.br" and e["telefone_comercial"]
+    assert e["whatsapp_publico"] is None and e["linkedin_decisor"] is None      # vieram de página que não foi aberta
+    assert e["porte_linkedin"] == "201-500" and e["porte_ate_limite"] == "sim" and e["confianca"] == "media"
+
+
+def test_navegador_da_plat_aproveita_paginas_sem_resposta_final(monkeypatch, tmp_path):
+    import httpx, json as J
+    from bx.prospect import agente_plat
+    from bx.prospect.enrich import Lead
+    monkeypatch.setenv("BX_COFRE", str(tmp_path / "c.json"))
+    from bx import cofre
+    cofre.definir("binary_plat_key", "bx_chave_falsa_1234567890")
+
+    def plat(req):
+        evs = [{"passo": 1, "ferramenta": "navegador", "args": {"url": "https://www.cnpj.biz/amaggi"}, "resultado": "AMAGGI (65) 3333-4444"},
+               {"passo": 2, "ferramenta": "navegador", "args": {"url": "https://www.amaggi.com.br/contato"},
+                "resultado": "Amaggi · Sede Cuiabá · (65) 3645-5000 · siga https://br.linkedin.com/company/amaggi"},
+               {"passo": 3, "texto": "CHAMAR: {...}", "ultimo": True}]
+        return httpx.Response(200, text="".join(f"data: {J.dumps(e)}\n\n" for e in evs), headers={"content-type": "text/event-stream"})
+    monkeypatch.setattr(agente_plat, "_http_factory", lambda: httpx.Client(transport=httpx.MockTransport(plat)))
+    e = agente_plat.investigar_agente(Lead("AMAGGI EXPORTACAO E IMPORTACAO LTDA", "AMAGGI", "Cuiaba", "MT", None), 2000, False)
+    assert e["site_oficial"] == "https://www.amaggi.com.br" and e["fontes"]["site_oficial"].endswith("/contato")
+    assert e["telefone_comercial"] and "3645" in e["telefone_comercial"]           # do site, não do agregador
+    assert e["linkedin_empresa"] == "https://br.linkedin.com/company/amaggi"

@@ -302,7 +302,8 @@ function Outbox({ sel, mudou }: { sel: string; mudou: () => void }) {
                   <div className="eyebrow">{x.atuacao} · {x.tipo} · {x.risco} · {x.destino_ref}</div>
                   <Badge v={x.status.replace("_", " ")} kind={KIND[x.status]} />
                 </div>
-                {x.tipo === "mensagem" && <>
+                {x.tipo === "email" && <div className="small"><strong>{x.conteudo.empresa}</strong> · assunto: {x.conteudo.assunto}</div>}
+                {(x.tipo === "mensagem" || x.tipo === "email") && <>
                   {x.conteudo.ultima_do_contato && <div className="small muted">Contato ({x.conteudo.contato || "—"}): “{x.conteudo.ultima_do_contato}”</div>}
                   {x.status === "aguardando_aprovacao" && can("executor.approve")
                     ? <textarea aria-label="Texto" rows={3} style={{ width: "100%" }} value={edit[x.id] ?? x.conteudo.texto} onChange={(e) => setEdit({ ...edit, [x.id]: e.target.value })} />

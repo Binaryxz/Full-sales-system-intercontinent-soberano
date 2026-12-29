@@ -176,6 +176,14 @@ function Gaveta({ id, escreve, fechar, mudou }: { id: string; escreve: boolean; 
   const [motivo, setMotivo] = useState("");
   const [err, setErr] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
+  const [mail, setMail] = useState<{ assunto: string; texto: string } | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
+  async function rascunhar() {
+    if (!mail) return;
+    setBusy(true); setErr(null);
+    try { await api(`/w/${slug}/prospect/leads/${id}/email`, { method: "POST", body: mail }); setMail(null); setAviso("E-mail na fila de aprovação (Executor → Saídas). Só sai depois que você aprovar e com a integração email em on."); }
+    catch (e) { setErr(e as ApiError); } finally { setBusy(false); }
+  }
   async function decidir(acao: "aprovar" | "descartar" | "reabrir") {
     setBusy(true); setErr(null);
     try { await api(`/w/${slug}/prospect/leads/${id}/decisao`, { method: "POST", body: { acao, motivo: motivo || null } }); q.reload(); mudou(); }
@@ -217,6 +225,17 @@ function Gaveta({ id, escreve, fechar, mudou }: { id: string; escreve: boolean; 
               {l.discard_reason && <div className="small">Descartado: {l.discard_reason}</div>}
               {l.decided_by && <div className="small muted">Decisão: {l.decided_by}</div>}
               {err && <ErrorBox e={err} />}
+              {aviso && <div className="notice ok" role="status">{aviso}</div>}
+              {escreve && mail && (
+                <div className="card tight" style={{ display: "grid", gap: 6 }}>
+                  <input aria-label="Assunto" placeholder="Assunto" value={mail.assunto} onChange={(e) => setMail({ ...mail, assunto: e.target.value })} />
+                  <textarea aria-label="Texto do e-mail" rows={6} placeholder="Texto do e-mail" value={mail.texto} onChange={(e) => setMail({ ...mail, texto: e.target.value })} />
+                  <div className="row" style={{ gap: 8 }}>
+                    <button className="btn sm" disabled={busy || mail.assunto.length < 3 || mail.texto.length < 10} onClick={rascunhar}>Mandar para aprovação</button>
+                    <button className="btn sm ghost" onClick={() => setMail(null)}>Cancelar</button>
+                  </div>
+                </div>
+              )}
               {escreve && (
                 <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                   {l.stage !== "aprovado" && l.stage !== "descartado" && <>
@@ -227,6 +246,7 @@ function Gaveta({ id, escreve, fechar, mudou }: { id: string; escreve: boolean; 
                   </>}
                   {l.stage === "descartado" && <button className="btn sm ghost" disabled={busy} onClick={() => decidir("reabrir")}>Reabrir</button>}
                   {l.account_id && <a className="btn sm ghost" href={`/w/${slug}/accounts/${l.account_id}`}>Abrir conta</a>}
+                  {l.email && !l.suprimido && !mail && <button className="btn sm ghost" onClick={() => setMail({ assunto: "", texto: "" })}>Escrever e-mail</button>}
                   <button className="btn sm ghost" onClick={esquecer}>Apagar (LGPD)</button>
                 </div>
               )}
