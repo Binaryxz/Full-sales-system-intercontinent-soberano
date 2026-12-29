@@ -13,6 +13,7 @@ Formato:
       "caixas": [{"conta": 1, "caixa": 10}],
       "metas": [[metrica, alvo, periodo, direcao, unidade, origem]],
       "aprendizados": [[tipo, texto, evidencia]],
+      "rotina": "markdown da rotina original",         # vira versão nova, na frente da atual
       "leituras": {"AAAA-MM-DD": {"metrica": valor}},
       "placar": {"dia": "AAAA-MM-DD", "variantes": {"<segmento>": [{"id", "env", "pos", "neg", "txt", "ativo"}]}}
     }
@@ -27,7 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as Db
 
 from bx.auth.core import audit
-from bx.db.models import Goal, Instruction, Vertical, Workspace
+from bx.db.models import Goal, Instruction, Vertical, VerticalRoutine, Workspace
 from bx.executor import service as ex
 
 MAX_ITENS = 500
@@ -58,7 +59,7 @@ def aplicar(db: Db, ws: Workspace, pacote: dict, actor: str) -> dict:
     if not isinstance(pacote, dict) or not isinstance(pacote.get("verticais", {}), dict):
         raise PacoteInvalido("pacote sem 'verticais'")
     fonte = f"pacote {str(pacote.get('versao') or '')[:20]}".strip()
-    n = {"produto": 0, "metas": 0, "aprendizados": 0, "instrucoes": 0, "variantes": 0, "leituras": 0, "ignoradas": []}
+    n = {"produto": 0, "metas": 0, "aprendizados": 0, "rotinas": 0, "instrucoes": 0, "variantes": 0, "leituras": 0, "ignoradas": []}
     verts = {v.code: v for v in db.scalars(select(Vertical).where(Vertical.workspace_id == ws.id))}
     for code, p in pacote.get("verticais", {}).items():
         v = verts.get(code)
@@ -95,6 +96,13 @@ def aplicar(db: Db, ws: Workspace, pacote: dict, actor: str) -> dict:
                 n["metas"] += 1
         for tipo, texto, ev in (p.get("aprendizados") or [])[:MAX_ITENS]:
             n["aprendizados"] += ex.aprender(db, ws, vs.K(code), str(tipo)[:30], str(texto), ev or {}, fonte, actor, peso=2.0)
+        rot = str(p.get("rotina") or "").strip()
+        if rot:   # entra como versão nova, na frente do que já existe: nenhuma edição do dono se perde
+            tem = db.scalars(select(VerticalRoutine.texto).where(VerticalRoutine.workspace_id == ws.id, VerticalRoutine.vertical == code))
+            if not any(rot in t for t in tem):
+                atual = vs.rotina_atual(db, ws, code)
+                vs.nova_rotina(db, ws, code, rot + (f"\n\n---\n\n{atual.texto}" if atual else ""), actor, f"rotina original da operação ({fonte})"[:200])
+                n["rotinas"] += 1
         for dia, mets in list((p.get("leituras") or {}).items())[:MAX_ITENS]:
             for met, val in mets.items():
                 ex.registrar_leitura(db, ws, vs.K(code), str(met)[:60], str(dia)[:10], float(val), "legado")

@@ -199,7 +199,7 @@ def conferencia(sc: Scope = Depends(scoped("fronts.write"))) -> dict:
     scanner, executor e prospecção. Nenhum conteúdo nem dado de contato."""
     from sqlalchemy import func
     from bx.db.models import (AIAgentVersion, CatalogItemRow, Conversation, ExecutorBeat, Goal, ImportBatch, Instruction,
-                              Learning, MessageVersion, Person, ProspectLead, ScanSnapshot, VConversation, Vertical,
+                              Learning, MessageVersion, Person, ProspectLead, ScanSnapshot, Suppression, VConversation, Vertical,
                               VerticalRoutine)
     db, ws = sc.db, sc.ws
 
@@ -226,13 +226,16 @@ def conferencia(sc: Scope = Depends(scoped("fronts.write"))) -> dict:
             "atuacoes": v.atuacoes or [], "leads": n(ProspectLead, ProspectLead.vertical == v.code),
             "instrucoes": n(Instruction, Instruction.vertical == v.code)})
     snap = db.scalar(select(func.max(ScanSnapshot.generated_at)).where(ScanSnapshot.workspace_id == ws.id))
+    convs = db.scalar(select(ScanSnapshot.conversations).where(ScanSnapshot.workspace_id == ws.id)
+                      .order_by(ScanSnapshot.generated_at.desc()).limit(1))
     beat = db.scalar(select(func.max(ExecutorBeat.ultimo)))
     return {
         "chaves": chaves, "chaves_guardadas": sum(c["guardada"] for c in chaves), "chaves_esperadas": len(chaves), "outras_chaves": extras,
         "verticais": verticais,
         "aprendizados_por_atuacao": dict(sorted(aprend.items())), "aprendizados_total": sum(aprend.values()),
         "catalogo_rotinas": n(CatalogItemRow), "metas": n(Goal),
-        "scanner": {"fotos": n(ScanSnapshot), "ultima": snap.isoformat()[:16] if snap else None},
+        "scanner": {"fotos": n(ScanSnapshot), "ultima": snap.isoformat()[:16] if snap else None, "conversas": len(convs or [])},
+        "bloqueios": n(Suppression),
         "crm": {"pessoas": n(Person), "conversas": n(Conversation)},
         "executor_ultimo_batimento": beat.isoformat()[:16] if beat else None,
     }

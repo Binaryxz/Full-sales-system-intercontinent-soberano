@@ -519,7 +519,7 @@ def contexto(db: Db, ws: Workspace, v: Vertical) -> dict:
         "aprendizados": [{"tipo": l.tipo, "texto": l.texto, "evidencia": l.evidencia} for l in
                          ex.aprendizados(db, ws, K(v.code), 40)] + [{"tipo": l.tipo, "texto": l.texto, "atuacao": aid}
                          for aid in (v.atuacoes or [])[:6] for l in ex.aprendizados(db, ws, aid, 8)],
-        "rotina": {"versao": rot.versao, "texto": rot.texto[:8000]} if rot else None,
+        "rotina": {"versao": rot.versao, "texto": rot.texto[:24000]} if rot else None,
         "planos": {aid: {"versao": p.versao, "tarefas": p.tarefas} for aid in v.atuacoes or [] if (p := ex.plano_ativo(db, ws, aid))},
         "tetos": {aid: POR_ID[aid]["tetos"] for aid in v.atuacoes or [] if aid in POR_ID},
         "ias": {p: {"versao": x[0].versao, "motor": x[0].motor, "modelo": x[0].modelo, "prompt": x[0].prompt[:3000]}

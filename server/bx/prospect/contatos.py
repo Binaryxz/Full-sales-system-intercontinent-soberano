@@ -6,6 +6,7 @@ Fontes (local, barato, roda em todos os leads):
 - fotos do scanner (todas as contas do Chatwoot): e-mail exato; telefone só mascarado → "provável";
 - saídas do executor já enviadas para o lead (mensagem, e-mail);
 - contas do CRM (nome/domínio) e leads aprovados antes;
+- disparos da operação antiga (importação única);
 - lista do Apollo (contatos/contas; em sequência = já chamado por e-mail pelo Apollo).
 Ao vivo (só para os leads que chegam ao fim do pipeline): busca o telefone e o e-mail em todas as contas do Chatwoot.
 Nada disso vai para o modelo de IA: no lead fica só canal, data e onde (sem telefone/e-mail)."""
@@ -98,6 +99,11 @@ def indice(db, ws, apollo_path: Path | None = None) -> Indice:
         ix.add("org:" + nome_base(acc.name), hit)
         if acc.domain:
             ix.add("dom:" + acc.domain.lower().removeprefix("www."), hit)
+    from bx.importar_tudo import caminho_operacao
+    op = caminho_operacao(ws.slug)
+    if op.exists():                                   # disparos da operação antiga (só hash do telefone)
+        for h, quando, onde in json.loads(op.read_text()):
+            ix.add("tel:" + h, {"canal": "whatsapp", "onde": onde, "chamado": True, "quando": quando, "certeza": "certo"})
     if apollo_path and apollo_path.exists():
         ap = json.loads(apollo_path.read_text())
         for c in ap.get("contatos") or []:

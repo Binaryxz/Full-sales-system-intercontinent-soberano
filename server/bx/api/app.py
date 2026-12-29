@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
+from fastapi.concurrency import run_in_threadpool
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -18,12 +20,23 @@ from bx.api.screening import router as screening_router
 from bx.api.ia_geral import router as ia_geral_router
 from bx.api.deps import Scope, scoped
 from bx.api.routes import router
-from bx.auth.core import audit
+from bx.auth.core import COOKIE, audit, user_for_token
 from bx.plays.engine import PlayBusy, run_play
 from bx.plays.registry import PLAYS, SqlPlayStore
 from bx.settings import get_settings
 
 MAX_BODY = 1_000_000
+MAX_ARQUIVO = 310 * 1024 * 1024   # só nas rotas que recebem arquivo; cada uma ainda aplica o próprio limite
+ROTAS_DE_ARQUIVO = re.compile(r"/api/(cofre/importar|importar-tudo|w/[^/]+/(scanner/importar|verticais/[^/]+/importar|prospect/importar|ia-geral/(com-anexos|stream)))")
+
+
+def _sessao_valida(token: str | None) -> bool:
+    """Arquivo grande só é lido de quem está logado (o corpo chega antes das permissões da rota)."""
+    if not token:
+        return False
+    from bx.db.session import factory
+    with factory()() as db:
+        return user_for_token(db, token) is not None
 
 
 def create_app() -> FastAPI:
@@ -33,7 +46,9 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
-        if int(request.headers.get("content-length") or 0) > MAX_BODY:
+        tam = int(request.headers.get("content-length") or 0)
+        if tam > MAX_BODY and not (tam <= MAX_ARQUIVO and ROTAS_DE_ARQUIVO.fullmatch(request.url.path)
+                                   and await run_in_threadpool(_sessao_valida, request.cookies.get(COOKIE))):
             return JSONResponse({"detail": "corpo grande demais"}, status_code=413)
         resp = await call_next(request)
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -61,6 +76,8 @@ def create_app() -> FastAPI:
     app.include_router(inicio_router)
     from bx.api.receita import router as receita_router
     app.include_router(receita_router)
+    from bx.api.importar_tudo import router as importar_tudo_router
+    app.include_router(importar_tudo_router)
     if s.screening_auto and s.env not in ("test", "dev"):
         @app.on_event("startup")
         def _screening() -> None:
