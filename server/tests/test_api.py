@@ -1593,3 +1593,74 @@ def test_aviso_whatsapp_de_aprovacao(monkeypatch):
     assert chamadas[-1]["template"]["name"] == "bx_aprovacao_dono" and aw.enviados[-1] == {**aw.enviados[-1], "ok": True, "via": "modelo"}
     aw.avisar("t2", "de novo", "x", "/")    # mesma chave em menos de 10 min: não repete
     assert len(chamadas) == 3
+
+
+def test_ia_geral_sistema_concorrente_proposta_e_codigo(app_client, monkeypatch):
+    from types import SimpleNamespace as NS
+    from bx import ia_geral, ia_github, ia_sistema
+    c = app_client
+    ia_sistema._app = c.app
+
+    class Bloco(NS):
+        def model_dump(self, exclude_none=True):
+            return {k: v for k, v in vars(self).items() if v is not None}
+
+    vistos = []
+
+    class Msgs:
+        def create(self, **kw):
+            vistos.append(kw)
+            if len(vistos) == 1:
+                return NS(stop_reason="tool_use", content=[
+                    Bloco(type="tool_use", id="s1", name="sistema", input={"metodo": "POST", "caminho": "radar/competitors",
+                          "corpo": {"name": "Numes AI", "website": "https://numes.ai/", "products": ["ai"], "category": "ai_platform"}}),
+                    Bloco(type="tool_use", id="s2", name="sistema", input={"metodo": "GET", "caminho": "/api/w/binary/radar"}),
+                    Bloco(type="tool_use", id="s3", name="sistema", input={"metodo": "PUT", "caminho": "executor/config", "corpo": {}}),
+                    Bloco(type="tool_use", id="s4", name="sistema", input={"metodo": "POST", "caminho": "kill-switches/x/release"}),
+                    Bloco(type="tool_use", id="s5", name="sistema", input={"metodo": "GET", "caminho": "scanner/conversas"}),
+                    Bloco(type="tool_use", id="s6", name="sistema", input={"metodo": "PATCH", "caminho": "integrations/chatwoot",
+                          "corpo": {"mode": "on"}}),
+                    Bloco(type="tool_use", id="p1", name="propor", input={"acao": "chamar_sistema", "resumo": "pausa geral",
+                          "argumentos": {"metodo": "POST", "caminho": "kill-switches", "corpo": {"scope": "workspace", "value": "binary", "reason": "teste IA"}}}),
+                    Bloco(type="tool_use", id="p2", name="propor", input={"acao": "mudar_codigo", "resumo": "nova função",
+                          "argumentos": {"titulo": "Exportar concorrentes", "pedido": "Criar botão na tela Radar que exporta os concorrentes em CSV com nome, site e produtos."}}),
+                    Bloco(type="tool_use", id="p3", name="propor", input={"acao": "chamar_sistema", "resumo": "x",
+                          "argumentos": {"metodo": "POST", "caminho": "executor/outbox/1/decisao", "corpo": {}}})])
+            return NS(stop_reason="end_turn", content=[Bloco(type="text", text="Cadastrei a Numes AI.")])
+    ia_geral._client_factory = lambda: NS(beta=NS(messages=Msgs()))
+    issues = []
+
+    class G:
+        def __init__(self, h): self.h = h
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def post(self, url, json):
+            issues.append((url, json))
+            return NS(status_code=201, text="", json=lambda: {"number": 7, "html_url": "https://github.com/x/y/issues/7"})
+    monkeypatch.setattr(ia_github, "_http_factory", G)
+    monkeypatch.setenv("BX_GITHUB_TOKEN", "ghp_teste_123456789")
+    try:
+        login(c, "diretor@binaryxz.com")
+        r = c.post("/api/w/binary/ia-geral", json={"mensagem": "cadastre numes.ai como concorrente do AI OS"}, headers=H)
+        assert r.status_code == 200, r.text
+        d = r.json()
+        ok = [(a["ferramenta"], a["ok"]) for a in d["acoes"]]
+        assert ok == [("sistema", True), ("sistema", True), ("sistema", True), ("sistema", False), ("sistema", False),
+                      ("sistema", False), ("propor", True), ("propor", True), ("propor", False)], ok
+        res = next(m["content"] for m in vistos[1]["messages"] if isinstance(m["content"], list)
+                   and m["content"] and m["content"][0].get("type") == "tool_result")
+        assert '"precisa_aprovacao": true' in res[2]["content"]
+        radar = c.get("/api/w/binary/radar").json()
+        numes = [x for x in radar["competitors"] if x["name"] == "Numes AI"]
+        assert numes and numes[0]["products"] == ["ai"]
+        cid = d["id"]
+        kill, cod = d["artefatos"][0]["id"], d["artefatos"][1]["id"]
+        r = c.post(f"/api/w/binary/ia-geral/{cid}/aprovacoes/{cod}", json={"decisao": "aprovar"}, headers=H)
+        assert r.json()["artefato"]["resultado"]["tarefa"] == 7, r.text
+        assert issues[0][1]["labels"] == ["claude"] and "@claude" in issues[0][1]["body"] and "binaryxz/" in issues[0][0]
+        r = c.post(f"/api/w/binary/ia-geral/{cid}/aprovacoes/{kill}", json={"decisao": "aprovar"}, headers=H)
+        assert r.json()["artefato"]["status"] == "aprovada", r.text
+        assert "teste IA" in c.get("/api/w/binary/kill-switches").text
+    finally:
+        ia_geral._client_factory = None
+        ia_sistema._app = None

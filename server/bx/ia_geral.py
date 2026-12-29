@@ -63,9 +63,20 @@ Como trabalhar:
 - Quando comparar números (taxas, metas, países, versões), mostre um gráfico com a ferramenta grafico.
 - Escreva em markdown curto: títulos pequenos, listas, tabelas quando ajudar.
 - Mensagens que começam com ⟦sistema⟧ são avisos do sistema (ex.: o dono aprovou ou recusou uma proposta).
+- Todo o bxsales está ao seu alcance pela ferramenta sistema (a mesma API das telas): concorrentes do Radar, verticais,
+  metas, executor, prospecção, screening, instruções, integrações. Cadastrar concorrente = sistema POST radar/competitors
+  (nunca guarde concorrente como arquivo na plat). O que não executa na hora volta pedindo proposta (chamar_sistema).
+- Mudanças no próprio código (função nova, tela, tarefa automática, integração nova): proponha mudar_codigo com um
+  pedido completo (o que, onde, regras, como testar). Aprovado, vira tarefa no GitHub e um agente abre o PR.
+- Contratar pessoas, comprar ou pagar algo: não há integração de pagamento; escreva o briefing/vaga pronto e diga ao
+  dono onde publicar. Nunca diga que contratou ou pagou.
+- Se uma ferramenta falhar, leia o erro e mude o pedido. Se falhar duas vezes do mesmo jeito, pare e explique ao
+  dono o erro exato, sem tentar de novo.
 - Ao terminar, diga em poucas linhas o que fez e o que ficou para o dono decidir."""
 
-ACOES_PROPOSTAS = ("trocar_modelo_executor", "treinar_executor", "aplicar_pacote", "criar_ia_polimata",
+ACOES_PROPOSTAS = ("trocar_modelo_executor", "treinar_executor", "aplicar_pacote", "criar_ia_polimata", "chamar_sistema",
+                   "mudar_codigo", "chamar_sistema",
+                   "mudar_codigo",
                    "instalar_preset_plat", "agente_plat")
 LEITURAS_POLIMATA = ("status", "listar_ias", "ver_pipeline", "forja_status", "listar_modelos")
 NOTA = "⟦sistema⟧ "
@@ -113,9 +124,32 @@ FERRAMENTAS: list[dict] = [
     {"name": "polimata", "description": "Leitura do Polímata: status, listar_ias, ver_pipeline (pipeline_id), forja_status (job_id opcional), listar_modelos.",
      "input_schema": {"type": "object", "properties": {"ferramenta": {"type": "string", "enum": list(LEITURAS_POLIMATA)},
                                                         "argumentos": {"type": "object"}}, "required": ["ferramenta"]}},
+    {"name": "sistema", "description": "Usa qualquer função do bxsales, a mesma API das telas, com o seu papel. Leitura (GET) e "
+     "escritas de dado interno (concorrentes do Radar, metas, instruções, ICP, rodar screening/scanner) executam na hora; o resto "
+     "volta como 'precisa_aprovacao' e então use propor(chamar_sistema, {metodo, caminho, corpo}). Conversas, leads e cofre não "
+     "são acessíveis. Use para cadastrar concorrente: POST radar/competitors.",
+     "input_schema": {"type": "object", "properties": {"metodo": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]},
+                      "caminho": {"type": "string", "description": "dentro do workspace, ex.: radar/competitors"},
+                      "corpo": {"type": "object"}}, "required": ["metodo", "caminho"]}},
+    {"name": "codigo", "description": "Mudanças no código do bxsales (novas funções, telas, tarefas): 'andamento' lista as tarefas "
+     "e PRs já abertos. Para pedir uma mudança nova use propor(mudar_codigo, {titulo, pedido}) com o pedido bem detalhado; "
+     "aprovado, vira tarefa no GitHub, um agente programador abre um PR e o dono aceita para publicar.",
+     "input_schema": {"type": "object", "properties": {"acao": {"type": "string", "enum": ["andamento"]}}, "required": ["acao"]}},
+    {"name": "sistema", "description": "Usa qualquer função do bxsales, a mesma API das telas, com o papel do dono. Leitura (GET) e "
+     "escritas de dado interno (concorrentes do Radar, metas, instruções, ICP, rodar screening/scanner) executam na hora; o resto "
+     "volta como precisa_aprovacao: então use propor(chamar_sistema, {metodo, caminho, corpo}). Conversas, leads e cofre não "
+     "são acessíveis. Cadastrar concorrente: POST radar/competitors.",
+     "input_schema": {"type": "object", "properties": {"metodo": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]},
+                      "caminho": {"type": "string", "description": "dentro do workspace, ex.: radar/competitors"},
+                      "corpo": {"type": "object"}}, "required": ["metodo", "caminho"]}},
+    {"name": "codigo", "description": "Mudanças no código do bxsales: 'andamento' lista as tarefas e PRs já abertos. Para pedir "
+     "função, tela ou tarefa nova use propor(mudar_codigo, {titulo, pedido}) com o pedido bem detalhado; aprovado, vira tarefa "
+     "no GitHub, um agente programador abre um PR e o dono aceita para publicar.",
+     "input_schema": {"type": "object", "properties": {"acao": {"type": "string", "enum": ["andamento"]}}, "required": ["acao"]}},
     {"name": "propor", "description": "Propõe ao dono uma ação que precisa de aprovação (aparece como cartão com Aprovar/Recusar). "
      "trocar_modelo_executor {atuacao, modelo}; treinar_executor {atuacao, modelo_base?, objetivo, n?}; "
-     "aplicar_pacote {anexo_id}; criar_ia_polimata {nome, ideia}; instalar_preset_plat {slug}; "
+     "aplicar_pacote {anexo_id}; criar_ia_polimata {nome, ideia}; chamar_sistema {metodo, caminho, corpo}; "
+         "mudar_codigo {titulo, pedido}; instalar_preset_plat {slug}; "
      "agente_plat {objetivo, modelo?, max_passos?, usar_conectores?, usar_navegador?} (agente da Binary plat; carteira nunca).",
      "input_schema": {"type": "object", "properties": {
          "acao": {"type": "string", "enum": list(ACOES_PROPOSTAS)}, "argumentos": {"type": "object"},
@@ -335,6 +369,11 @@ class BinaryMotor:
         return self._resposta(d["choices"][0]["message"].get("content") or "")
 
 
+def _rotas() -> str:
+    from bx.ia_sistema import ROTAS
+    return ROTAS
+
+
 def _client(ws: Workspace | None = None):
     if _client_factory:
         return _client_factory()
@@ -423,6 +462,38 @@ def executar(db: Db, ws: Workspace, actor: str, nome: str, a: dict, role: str | 
             raise PermissionError("pela conversa o Polímata é só leitura; ações viram proposta")
         from bx.api import ai as api_ai
         return _http(lambda: api_ai.executar(db, ws, role, actor, f, dict(a.get("argumentos") or {}), "IA Geral: leitura"))
+    if nome == "sistema":
+        from bx import ia_sistema
+        metodo, caminho = ia_sistema.normalizar(ws, a.get("metodo"), a.get("caminho"))
+        f = ia_sistema.faixa(metodo, caminho, a.get("corpo"))
+        if f == "proibida":
+            raise PermissionError("esta rota não é da IA: cofre, senhas, tokens, dados de contato, soltar pausa, ligar envio real "
+                                  "e aprovar envios ficam com o dono, na tela")
+        if f == "proposta":
+            return {"precisa_aprovacao": True, "metodo": metodo, "caminho": caminho,
+                    "como": "chame propor com acao=chamar_sistema e estes argumentos (mais o corpo), com um resumo para o dono"}
+        r = ia_sistema.chamar(db, ws, actor, metodo, caminho, a.get("corpo"))
+        audit(db, actor, "ia_geral.sistema", workspace_id=ws.id, target=f"{metodo} {caminho}"[:200])
+        return r
+    if nome == "codigo":
+        from bx import ia_github
+        return {"repositorio": ia_github.repo(), "tarefas": ia_github.andamento()}
+    if nome == "sistema":
+        from bx import ia_sistema
+        metodo, caminho = ia_sistema.normalizar(ws, a.get("metodo"), a.get("caminho"))
+        f = ia_sistema.faixa(metodo, caminho, a.get("corpo"))
+        if f == "proibida":
+            raise PermissionError("esta rota não é da IA: cofre, senhas, tokens, dados de contato, soltar pausa, ligar envio real "
+                                  "e aprovar envios ficam com o dono, na tela")
+        if f == "proposta":
+            return {"precisa_aprovacao": True, "metodo": metodo, "caminho": caminho,
+                    "como": "chame propor com acao=chamar_sistema e estes argumentos (mais o corpo), com um resumo para o dono"}
+        r = ia_sistema.chamar(db, ws, actor, metodo, caminho, a.get("corpo"))
+        audit(db, actor, "ia_geral.sistema", workspace_id=ws.id, target=f"{metodo} {caminho}"[:200])
+        return r
+    if nome == "codigo":
+        from bx import ia_github
+        return {"repositorio": ia_github.repo(), "tarefas": ia_github.andamento()}
     if nome == "propor":
         acao, args = str(a.get("acao")), dict(a.get("argumentos") or {})
         if acao not in ACOES_PROPOSTAS:
@@ -603,6 +674,22 @@ def _validar_proposta(db: Db, ws: Workspace, acao: str, args: dict, turno: Turno
         raise ValueError("descreva a ideia da IA")
     if acao in ia_plat.PROPOSTAS:
         ia_plat.validar_proposta(ws, acao, args)
+    if acao == "chamar_sistema":
+        from bx import ia_sistema
+        metodo, caminho = ia_sistema.normalizar(ws, args.get("metodo"), args.get("caminho"))
+        if ia_sistema.faixa(metodo, caminho, args.get("corpo")) == "proibida":
+            raise PermissionError("esta rota não é da IA, nem com aprovação")
+    if acao == "mudar_codigo":
+        from bx import ia_github
+        ia_github.validar(args)
+    if acao == "chamar_sistema":
+        from bx import ia_sistema
+        metodo, caminho = ia_sistema.normalizar(ws, args.get("metodo"), args.get("caminho"))
+        if ia_sistema.faixa(metodo, caminho, args.get("corpo")) == "proibida":
+            raise PermissionError("esta rota não é da IA, nem com aprovação")
+    if acao == "mudar_codigo":
+        from bx import ia_github
+        ia_github.validar(args)
 
 
 def _sistema_do_executor(db: Db, ws: Workspace, a: dict) -> str:
@@ -634,6 +721,28 @@ def aprovar(db: Db, ws: Workspace, actor: str, role: str | None, art: dict, anex
     if acao in ia_plat.PROPOSTAS:
         r = ia_plat.aprovar(ws, acao, args)
         audit(db, actor, f"ia_geral.{acao}", workspace_id=ws.id, detail={k: v for k, v in args.items() if k != "objetivo"})
+        return r
+    if acao == "chamar_sistema":
+        from bx import ia_sistema
+        metodo, caminho = ia_sistema.normalizar(ws, args["metodo"], args["caminho"])
+        r = ia_sistema.chamar(db, ws, actor, metodo, caminho, args.get("corpo"))
+        audit(db, actor, "ia_geral.sistema_aprovado", workspace_id=ws.id, target=f"{metodo} {caminho}"[:200])
+        return r
+    if acao == "mudar_codigo":
+        from bx import ia_github
+        r = ia_github.abrir_tarefa(args, actor, ws.slug)
+        audit(db, actor, "ia_geral.mudar_codigo", workspace_id=ws.id, target=str(r.get("tarefa")))
+        return r
+    if acao == "chamar_sistema":
+        from bx import ia_sistema
+        metodo, caminho = ia_sistema.normalizar(ws, args["metodo"], args["caminho"])
+        r = ia_sistema.chamar(db, ws, actor, metodo, caminho, args.get("corpo"))
+        audit(db, actor, "ia_geral.sistema_aprovado", workspace_id=ws.id, target=f"{metodo} {caminho}"[:200])
+        return r
+    if acao == "mudar_codigo":
+        from bx import ia_github
+        r = ia_github.abrir_tarefa(args, actor, ws.slug)
+        audit(db, actor, "ia_geral.mudar_codigo", workspace_id=ws.id, target=str(r.get("tarefa")))
         return r
     from bx.api import ai as api_ai
     if acao == "treinar_executor":
@@ -767,7 +876,7 @@ def conversar(db: Db, ws: Workspace, actor: str, historico: list[dict], texto: s
         conteudo = [{"type": "text", "text": NOTA + n} for n in (notas or [])] + list(anexos or []) + [{"type": "text", "text": texto}]
     msgs = list(historico) + [{"role": "user", "content": conteudo}]
     feitas: list[dict] = []
-    sistema = [{"type": "text", "text": SISTEMA + f"\n\nWorkspace aberto: {ws.slug}.", "cache_control": {"type": "ephemeral"}}]
+    sistema = [{"type": "text", "text": SISTEMA + "\n\n" + _rotas() + f"\n\nWorkspace aberto: {ws.slug}.", "cache_control": {"type": "ephemeral"}}]
     resposta = None
     for _ in range(MAX_VOLTAS):
         kw = dict(model=MODELO, max_tokens=16000, system=sistema, tools=FERRAMENTAS, messages=msgs,
@@ -812,6 +921,14 @@ def conversar(db: Db, ws: Workspace, actor: str, historico: list[dict], texto: s
                 for a in turno.artefatos[n_arts:]:
                     emit({"t": "artefato", "a": a})
         msgs.append({"role": "user", "content": resultados})
+        falhas = [f for f in feitas if not f["ok"]]
+        if len(falhas) >= 4 and len(falhas) * 2 >= len(feitas):   # laço de erro: para e explica, não gasta mais voltas
+            erros = "; ".join(sorted({f"{f['ferramenta']}: {f['erro'][:160]}" for f in falhas[-3:]}))
+            parada = f"Parei: as ferramentas falharam {len(falhas)} vezes neste pedido. Último erro: {erros}"
+            if emit:
+                emit({"t": "texto", "d": "\n\n" + parada})
+            audit(db, actor, "ia_geral.turno", workspace_id=ws.id, detail={"acoes": [f["ferramenta"] for f in feitas], "parou": True})
+            return msgs, parada, feitas
     texto_final = ""
     if resposta is not None:
         if resposta.stop_reason == "refusal":

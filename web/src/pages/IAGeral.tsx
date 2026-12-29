@@ -20,12 +20,14 @@ const NOMES: Record<string, string> = {
   criar_meta: "ajustou uma meta", registrar_instrucao: "registrou instrução", orquestrar: "acionou a orquestradora",
   reunioes_a_partir: "definiu a data das reuniões", grafico: "desenhou um gráfico", executores: "leu os executores",
   modelos_disponiveis: "leu os modelos", polimata: "consultou o Polímata", propor: "fez uma proposta",
-  binary_plat: "usou a Binary plat", roteiro_video: "escreveu um roteiro (Opus)",
+  binary_plat: "usou a Binary plat", roteiro_video: "escreveu um roteiro (Opus)", screening: "leu o screening",
+  sistema: "usou o sistema", codigo: "consultou o código (GitHub)",
 };
 const ACOES: Record<string, string> = {
   trocar_modelo_executor: "Trocar o modelo de um executor", treinar_executor: "Treinar executor na Forja (Polímata)",
   aplicar_pacote: "Aplicar pacote de conhecimento", criar_ia_polimata: "Criar IA no Polímata",
   instalar_preset_plat: "Instalar preset na Binary plat", agente_plat: "Rodar o agente da Binary plat",
+  chamar_sistema: "Executar no sistema", mudar_codigo: "Mudar o código (abre tarefa e PR no GitHub)",
 };
 const SUGESTOES = [
   "Como está cada vertical e cada país? Mostra num gráfico onde a conversão é melhor e pior.",
