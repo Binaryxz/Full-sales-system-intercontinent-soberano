@@ -592,15 +592,29 @@ def executar_tarefa(db: Db, ws: Workspace, a: dict, plano: ActuationPlan, t: dic
     return run
 
 
-def _avisar_pendentes(db: Db, ws: Workspace) -> None:
-    """Um aviso no WhatsApp do dono quando há itens da outbox esperando aprovação (no máximo a cada 10 min)."""
+AVISO_INTERVALO = timedelta(hours=3)
+
+
+def _avisar_pendentes(db: Db, ws: Workspace, agora: datetime | None = None) -> bool:
+    """Aviso no WhatsApp do dono: só quando entrou item NOVO na fila desde o último aviso, no máximo um a cada 3 h e
+    das 9h às 21h. O controle fica no banco: reiniciar o servidor não repete o aviso."""
     from bx import aprovacao_whatsapp
-    n = db.scalar(select(func.count()).select_from(ExecAction).where(
-        ExecAction.workspace_id == ws.id, ExecAction.status == "aguardando_aprovacao")) or 0
-    if n:
-        aprovacao_whatsapp.avisar(f"outbox:{ws.slug}:{n}", f"{n} envio(s) aguardando sua aprovação",
-                                  "Mensagens, ligações ou posts preparados pelo executor. Nada sai sem você aprovar.",
-                                  f"/w/{ws.slug}/executor", ws_slug=ws.slug)
+    agora = agora or datetime.now(timezone.utc)
+    if not 9 <= agora.astimezone(ZoneInfo("America/Sao_Paulo")).hour < 21:
+        return False
+    n, novo = db.execute(select(func.count(), func.max(ExecAction.created_at)).where(
+        ExecAction.workspace_id == ws.id, ExecAction.status == "aguardando_aprovacao")).one()
+    if not n:
+        return False
+    ult = config(db, ws).get("aviso_fila") or {}
+    if ult and (novo.isoformat() <= ult["item"] or agora - datetime.fromisoformat(ult["em"]) < AVISO_INTERVALO):
+        return False
+    salvar_config(db, ws, aviso_fila={"item": novo.isoformat(), "em": agora.isoformat()})
+    db.commit()     # grava antes de mandar: na dúvida, um aviso a menos e nunca vários iguais
+    aprovacao_whatsapp.avisar(f"outbox:{ws.slug}", f"{n} envio(s) aguardando sua aprovação",
+                              "Mensagens, ligações ou posts preparados pelo executor. Nada sai sem você aprovar.",
+                              f"/w/{ws.slug}/executor", ws_slug=ws.slug)
+    return True
 
 
 def tick(db: Db, agora: datetime | None = None, plat_factory=None) -> dict:
@@ -611,7 +625,7 @@ def tick(db: Db, agora: datetime | None = None, plat_factory=None) -> dict:
         if modo(db, ws) == "off":
             continue
         try:
-            _avisar_pendentes(db, ws)
+            _avisar_pendentes(db, ws, agora)
         except Exception:   # noqa: BLE001 — aviso nunca para o heartbeat
             pass
         try:
