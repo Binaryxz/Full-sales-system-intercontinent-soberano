@@ -51,6 +51,22 @@ def do_login(body: LoginIn, request: Request, response: Response, db: Db = Depen
     return _me(user, db)
 
 
+class CodigoIn(BaseModel):
+    codigo: str = Field(max_length=80)
+    senha: str = Field(min_length=12, max_length=256)
+
+
+@router.post("/auth/definir-senha")
+def definir_senha(body: CodigoIn, request: Request, db: Db = Depends(get_db)) -> dict:
+    """Senha nova do admin com o código de uso único; depois a pessoa entra normalmente."""
+    from bx.auth import codigo_unico
+    user = codigo_unico.definir(db, body.codigo, body.senha, request.client.host if request.client else None)
+    if user is None:
+        raise HTTPException(403, "código inválido, vencido ou já usado")
+    db.commit()
+    return {"ok": True, "email": user.email}
+
+
 @router.post("/auth/logout")
 def do_logout(request: Request, response: Response, user: User = Depends(current_user), db: Db = Depends(get_db)) -> dict:
     logout(db, request.cookies.get(COOKIE))

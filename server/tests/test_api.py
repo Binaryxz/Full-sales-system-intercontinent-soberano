@@ -997,6 +997,34 @@ def test_reset_admin_uma_vez_por_codigo(app_client):
     assert c.post("/api/auth/login", json={"email": "reset@binaryxz.com", "password": nova}, headers=H).status_code == 200
 
 
+def test_definir_senha_com_codigo_uma_vez(app_client, monkeypatch):
+    import hashlib
+    from datetime import datetime, timedelta, timezone
+    from bx.auth import codigo_unico as cu
+    from bx.db.session import factory
+    from bx.seed import create_user
+    c = app_client
+    with factory()() as db:
+        create_user(db, "dono@binaryxz.com", "Dono", PW, {"binary": "admin"})
+        db.commit()
+    login(c, "dono@binaryxz.com")
+    monkeypatch.setenv("BX_ADMIN_EMAIL", "dono@binaryxz.com")
+    monkeypatch.setattr(cu, "HASH", hashlib.sha256(b"ABCD2345").hexdigest())
+    futuro = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+
+    def manda(cod, senha="minha-senha-nova-1"):
+        return c.post("/api/auth/definir-senha", json={"codigo": cod, "senha": senha}, headers=H).status_code
+    monkeypatch.setattr(cu, "VENCE", "2020-01-01T00:00:00+00:00")
+    assert manda("ABCD-2345") == 403                                   # vencido
+    monkeypatch.setattr(cu, "VENCE", futuro)
+    assert manda("ERRADO") == 403 and manda("") == 403 and manda("ABCD-2345", "curta") == 422
+    assert c.get("/api/me").status_code == 200                         # nada mudou até aqui
+    assert manda(" abcd-2345 ") == 200
+    assert c.get("/api/me").status_code == 401                         # sessões antigas encerradas
+    assert manda("ABCD-2345", "outra-senha-longa") == 403              # uma vez só
+    assert c.post("/api/auth/login", json={"email": "dono@binaryxz.com", "password": "minha-senha-nova-1"}, headers=H).status_code == 200
+
+
 def test_cofre_so_superadmin_e_nunca_devolve_segredo(app_client, tmp_path, monkeypatch):
     monkeypatch.setenv("BX_COFRE", str(tmp_path / "cofre.json"))
     monkeypatch.delenv("BX_BINARY_PLAT_KEY", raising=False)
