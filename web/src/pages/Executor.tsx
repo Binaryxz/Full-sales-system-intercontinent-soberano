@@ -258,9 +258,13 @@ function Rodar({ atuacao, tarefas }: { atuacao: string; tarefas: Tarefa[] }) {
   const [err, setErr] = useState<ApiError | null>(null);
   if (!can("executor.write")) return null;
   async function rodar(tarefa: string) {
-    setMsg(null); setErr(null);
+    setErr(null); setMsg(`${tarefa}: rodando. A primeira resposta da IA pode levar alguns minutos.`);
     try { const r = await api<{ status: string; resultado: unknown }>(`/w/${slug}/executor/rodar`, { method: "POST", body: { atuacao, tarefa } }); setMsg(`${tarefa}: ${r.status} · ${JSON.stringify(r.resultado).slice(0, 300)}`); }
-    catch (e) { setErr(e as ApiError); }
+    catch (e) {
+      const st = (e as ApiError).status;
+      if (st === 502 || st === 504 || st === 524) setMsg(`${tarefa}: continua rodando no servidor. O resultado aparece na fila de aprovação em alguns minutos.`);
+      else { setMsg(null); setErr(e as ApiError); }
+    }
   }
   return (
     <div className="small" style={{ marginTop: 8 }}>

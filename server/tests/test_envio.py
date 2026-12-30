@@ -125,7 +125,7 @@ def test_caminho_inteiro_e_uma_vez_so(mundo):
     r = _rodar(m, plat)
     assert r.status == "executada" and r.resultado["rascunhos"] == 1 and r.resultado["notas"] == 1, (r.resultado, r.erro)
     assert r.resultado["leitura"]["fora"] == {"robo": 1, "saiu": 1, "bloqueado": 1, "time_atendendo": 1, "fora_da_janela": 1}
-    assert "ROTINA DA OPERAÇÃO" in plat.vistos[0][0] and "roteiro E1 a E5" in plat.vistos[0][0]
+    assert "# ROTEIRO" in plat.vistos[0][0] and "roteiro E1 a E5" in plat.vistos[0][0]
     from bx.policy.suppression import key_hash, suppressed_hashes
     h = key_hash("+5511977770003")
     assert suppressed_hashes(m.db, m.ws.id, {h}) == {h}

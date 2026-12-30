@@ -27,7 +27,7 @@ from bx.auth.core import audit
 from bx.db.models import (ActuationPlan, ExecAction, Goal, IntegrationSetting, KillSwitchRow, Learning, MetricReading,
                           ScanSnapshot, TaskRun, Workspace)
 from bx.executor.atuacoes import POR_ID, TIPOS, do_workspace
-from bx.executor.binaryplat import BinaryPlatErro, mascarar
+from bx.executor.binaryplat import BinaryPlatErro, mascarar, governar
 
 INTEGRACAO = "executor"
 PROIBIDO = re.compile(r"vimos (o )?seu interesse|recebemos (a )?sua solicita|voce (nos )?pediu|seu cadastro|"
@@ -440,6 +440,8 @@ def _rag(c: Ctx) -> tuple[str, dict]:
         return "simulada", {"enviaria_caracteres": len(texto), "itens": texto.count("\n- ")}
     if c.plat is None:
         return "falhou", {"erro": "BX_BINARY_PLAT_KEY ausente"}
+    if getattr(c.plat, "vetada", False):
+        return "executada", {"pulada": "os dados deste workspace não vão para a Binary plat (regra do dono)"}
     cid = c.plat.colecao(f"bx-{c.ws.slug}-{c.a['id']}", f"Aprendizados da atuação {c.a['nome']} ({c.ws.slug})")
     c.plat.subir_texto(cid, f"aprendizados-{c.agora:%Y%m%d}.md", texto)
     cfg = config(c.db, c.ws)
@@ -534,17 +536,19 @@ def _rascunhar(c: Ctx) -> tuple[str, dict]:
         return "falhou", {"erro": "BX_BINARY_PLAT_KEY ausente", "candidatas": len(cands)}
     if not cands:
         return "executada", {"candidatas": 0, "rascunhos": 0, "leitura": c.leitura}
-    regras = _texto_aprendizados(c)
     rag_id = config(c.db, c.ws).get("rag", {}).get(c.a["id"])
+    from bx import atendimento as reunioes
+    from bx.executor import escrita
     from bx.verticais.service import prompt_do_sdr, rotina_da_atuacao  # o prompt do SDR da vertical (editável na tela) manda
     base = prompt_do_sdr(c.db, c.ws, c.a["id"]) or f"Você escreve a PRÓXIMA mensagem do time comercial ({c.a['nome']})."
-    from bx import atendimento as reunioes
-    system = (base + "\nSiga as regras do dono e os aprendizados abaixo. Nunca diga que a pessoa pediu, se cadastrou ou "
+    # igual para todas as caixas da atuação: a plat lê uma vez e reaproveita; o que muda por conversa vai no pedido
+    system = (base + "\nSiga o roteiro e as regras abaixo. Nunca diga que a pessoa pediu, se cadastrou ou "
               "demonstrou interesse. Uma mensagem curta, uma etapa por vez, no idioma da conversa. Se a pessoa pediu para "
-              "sair, responda apenas: NAO_ENVIAR. Nunca confirme reunião e nunca invente horário livre: diga que vai mandar as opções. "
-              "Não escreva dados que a conversa não traz." + (f"\nNESTA CAIXA: {c.p['regra']}" if c.p.get("regra") else "") + reunioes.regra(c.db, c.ws)
-              + "\n\n# ROTINA DA OPERAÇÃO (o roteiro e as etapas daqui mandam)\n" + rotina_da_atuacao(c.db, c.ws, c.a["id"])[:16000]
-              + "\n\n" + regras[:12000])
+              "sair, responda apenas: NAO_ENVIAR." + reunioes.regra(c.db, c.ws)
+              + "\n\n# ROTEIRO\n" + escrita.rotina_curta(rotina_da_atuacao(c.db, c.ws, c.a["id"]))
+              + "\n\n# REGRAS E APRENDIZADOS\n" + escrita.regras_curtas(aprendizados(c.db, c.ws, c.a["id"]))
+              + "\n\n" + escrita.FIM)
+    motivos: dict[str, int] = {}
     feitos, erros, bloqueados, notas = 0, 0, 0, 0
     for cv in cands:
         hist = "\n".join(f"{'NÓS' if m['de'] == 'nos' else 'CONTATO'}: {m.get('texto', '')}" for m in (cv.get("historico") or [])[-12:])
@@ -555,8 +559,20 @@ def _rascunhar(c: Ctx) -> tuple[str, dict]:
                     contexto = "\n".join(c.plat.buscar(rag_id, hist[-1500:], 4))
                 except Exception:   # noqa: BLE001 — a base ajuda, mas sem ela o rascunho sai pela rotina e pelos aprendizados
                     contexto = ""
-            texto = c.plat.chat(system, f"Contexto recuperado:\n{contexto}\n\nConversa:\n{hist}\n\nObjetivo: "
-                                        f"{'responder a última mensagem do contato' if c.p.get('alvo') == 'esperando_nos' else 'retomar quem parou de responder, com um benefício que ainda não foi dito'}.")
+            ultima = next((m.get("texto", "") for m in reversed(cv.get("historico") or []) if m.get("de") == "contato"), "")
+            aviso, motivo = c.p.get("aviso"), None
+            if c.p.get("alvo", "esperando_nos") == "esperando_nos" and escrita.assunto_humano(ultima):
+                texto, aviso = escrita.resposta_neutra(ultima), "Fala de pagamento, contrato ou jurídico: confira antes de responder."
+            else:
+                pedido = (f"Contexto recuperado:\n{contexto[:1500]}\n\n" if contexto else "") + f"Conversa:\n{hist}\n\n" + (
+                    f"NESTA CAIXA: {c.p['regra']}\n" if c.p.get("regra") else "") + "Objetivo: " + (
+                    "responder a última mensagem do contato" if c.p.get("alvo") == "esperando_nos" else
+                    "retomar quem parou de responder, com um benefício que ainda não foi dito") + "."
+                texto = c.plat.chat(system, pedido, 400)
+                motivo = escrita.problema(texto, hist, system)
+                if motivo:          # uma chance de corrigir; se insistir, não vai para a fila
+                    texto = c.plat.chat(system, f"{pedido}\n\nSua versão anterior foi recusada porque {motivo}. Escreva outra sem isso.", 400)
+                    motivo = escrita.problema(texto, hist, system)
         except (BinaryPlatErro, KeyError, ValueError) as e:
             erros += 1
             c.run.erro = str(e)[:500]
@@ -566,18 +582,22 @@ def _rascunhar(c: Ctx) -> tuple[str, dict]:
         if not texto or "NAO_ENVIAR" in texto or PROIBIDO.search(_norm(texto)) or reunioes.cita_data_antes(c.db, c.ws, texto):
             bloqueados += 1
             continue
+        if motivo:
+            bloqueados += 1
+            motivos[motivo] = motivos.get(motivo, 0) + 1
+            continue
         c.db.add(ExecAction(workspace_id=c.ws.id, atuacao=c.a["id"], run_id=c.run.id, tipo="mensagem", risco="R2",
                             destino_ref=f"chatwoot:{cv['account_id']}/{cv['id']}", status="aguardando_aprovacao",
                             expira_em=c.agora + timedelta(hours=20),
                             conteudo={"texto": texto[:2000], "inbox_id": cv["inbox_id"], "alvo": c.p.get("alvo"),
-                                      "ultima_msg_id": cv.get("ultima_msg_id"), "aviso": c.p.get("aviso"),
+                                      "ultima_msg_id": cv.get("ultima_msg_id"), "aviso": aviso,
                                       "ultima_do_contato": mascarar(next((m["texto"] for m in reversed(cv.get("historico") or [])
                                                                           if m.get("de") == "contato"), ""))[:300],
                                       "contato": cv.get("contato"), "modelo": c.plat.model}))
         feitos += 1
         notas += _nota_agenda(c, cv, hist)
     st = "falhou" if erros and not feitos else "executada"
-    return st, {"candidatas": len(cands), "rascunhos": feitos, "erros_ia": erros, "bloqueados_por_regra": bloqueados, "notas": notas, "leitura": c.leitura}
+    return st, {"candidatas": len(cands), "rascunhos": feitos, "erros_ia": erros, "bloqueados_por_regra": bloqueados, **({"motivos": motivos} if motivos else {}), "notas": notas, "leitura": c.leitura}
 
 
 def _ligacoes(c: Ctx) -> tuple[str, dict]:
@@ -766,13 +786,14 @@ def tick(db: Db, agora: datetime | None = None, plat_factory=None) -> dict:
                 if not slot:
                     continue
                 if plat is None and m == "on" and plat_factory:
-                    plat = plat_factory()
+                    plat = governar(plat_factory(), ws)
                 if executar_tarefa(db, ws, a, p, t, slot, m, plat, agora):
                     feitas += 1
+                    db.commit()       # aparece na fila já, sem esperar as outras tarefas da rodada
         if modo(db, ws) == "on" and plat_factory:  # instruções do dono (sessão Opus) viram mudanças
             from bx.verticais import orquestrador as orq
             for i in orq.pendentes(db, ws):
-                plat = plat or plat_factory()
+                plat = plat or governar(plat_factory(), ws)
                 if plat is None:
                     break
                 try:

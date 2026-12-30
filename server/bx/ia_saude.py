@@ -54,7 +54,12 @@ def plat() -> tuple[bool, str]:
         if st in (401, 403):
             return False, "A Binary plat recusou a chave guardada. Gere uma nova na plat e troque aqui."
         return (True, "Chave testada agora, respondendo.") if st == 200 else (False, f"A Binary plat respondeu com erro {st}.")
-    return _com_cache("plat", k, f)
+    ok, txt = _com_cache("plat", k, f)
+    from bx.executor.binaryplat import ULTIMA
+    if ok and not ULTIMA["ok"] and time.monotonic() - ULTIMA["em"] < 1800:   # aceita a chave, mas o último pedido de texto falhou
+        return False, ("A Binary plat aceita a chave, mas ainda está baixando os modelos." if ULTIMA["erro"] == "baixando"
+                       else "A Binary plat aceita a chave, mas não escreveu no último pedido. O problema está no servidor dela.")
+    return ok, txt
 
 
 def opus() -> tuple[bool, str]:

@@ -18,7 +18,7 @@ from bx.db.models import (AuditEvent, Competitor, ExecAction, Goal, ImportBatch,
                           Orchestration, ScanSnapshot, TaskRun, VConversation, Vertical)
 from bx.executor import service as ex
 from bx.executor.atuacoes import POR_ID, do_workspace
-from bx.executor.binaryplat import BinaryPlat, BinaryPlatErro
+from bx.executor.binaryplat import BinaryPlat, BinaryPlatErro, governar
 from bx.scanner import store
 from bx.settings import get_settings
 from bx.verticais import importador as imp
@@ -32,8 +32,9 @@ MAX_IMPORT = 300 * 1024 * 1024
 CORES = ("mint", "lime", "agro", "sky", "coral", "purple")
 
 
-def _plat():
-    return _plat_factory() if _plat_factory else BinaryPlat.do_ambiente()
+def _plat(ws=None):
+    p = _plat_factory() if _plat_factory else BinaryPlat.do_ambiente()
+    return governar(p, ws) if ws is not None else p
 
 
 def _garantir(sc: EScope) -> None:
@@ -539,7 +540,7 @@ def ia_publicar(code: str, papel: str, sc: EScope = Depends(escopo("executor.wri
     ia = vs.ia_ativa(sc.db, sc.ws, code, papel)
     if ia is None:
         raise HTTPException(404, "IA não encontrada")
-    plat = _plat()
+    plat = _plat(sc.ws)
     if plat is None:
         raise HTTPException(503, "Binary plat sem chave (BX_BINARY_PLAT_KEY)")
     rag = ex.config(sc.db, sc.ws).get("rag", {})
@@ -582,7 +583,7 @@ def orquestrar(code: str, body: OrqIn, sc: EScope = Depends(escopo("executor.wri
     if body.alvo == "polimata" and sc.agente:
         raise HTTPException(403, "token de agente não fala direto com o Polímata")
     try:
-        o = orq.orquestrar(sc.db, sc.ws, v, body.prompt, body.alvo, sc.actor, _plat() if body.alvo == "abliterated" else None,
+        o = orq.orquestrar(sc.db, sc.ws, v, body.prompt, body.alvo, sc.actor, _plat(sc.ws) if body.alvo == "abliterated" else None,
                            _polimata(sc), origem="opus" if sc.agente else "humano", pipeline_id=body.pipeline_id)
     except RuntimeError as e:
         raise HTTPException(503, str(e))
@@ -600,7 +601,7 @@ def aplicar(code: str, oid: uuid.UUID, body: AplicarIn, sc: EScope = Depends(esc
     o = sc.db.scalar(select(Orchestration).where(Orchestration.id == oid, Orchestration.workspace_id == sc.ws.id, Orchestration.vertical == code))
     if o is None:
         raise HTTPException(404, "orquestração não encontrada")
-    r = orq.aplicar(sc.db, sc.ws, v, o, body.indices, sc.actor, sc.role, _plat(), _polimata(sc))
+    r = orq.aplicar(sc.db, sc.ws, v, o, body.indices, sc.actor, sc.role, _plat(sc.ws), _polimata(sc))
     sc.db.commit()
     return {"resultados": r, "orquestracao": _orq(o)}
 
@@ -642,7 +643,7 @@ def processar(iid: uuid.UUID, sc: EScope = Depends(escopo("executor.write"))) ->
     i = sc.db.scalar(select(Instruction).where(Instruction.id == iid, Instruction.workspace_id == sc.ws.id))
     if i is None:
         raise HTTPException(404, "instrução não encontrada")
-    plat = _plat()
+    plat = _plat(sc.ws)
     if plat is None:
         raise HTTPException(503, "Binary plat sem chave (BX_BINARY_PLAT_KEY)")
     try:

@@ -594,10 +594,10 @@ def executar(db: Db, ws: Workspace, actor: str, nome: str, a: dict, role: str | 
         db.flush()
         return {"instrucao": str(i.id), "status": "pendente: a orquestradora processa no próximo ciclo"}
     if nome == "orquestrar":
-        from bx.executor.binaryplat import BinaryPlat
+        from bx.executor.binaryplat import BinaryPlat, governar
         from bx.verticais import orquestrador as orq
         v = _vert(db, ws, a["vertical"])
-        o = orq.orquestrar(db, ws, v, str(a["pedido"]), "abliterated", actor, BinaryPlat.do_ambiente(), origem="ia_geral")
+        o = orq.orquestrar(db, ws, v, str(a["pedido"]), "abliterated", actor, governar(BinaryPlat.do_ambiente(), ws), origem="ia_geral")
         return {"orquestracao": str(o.id), "acoes_propostas": o.acoes, "resposta": (o.resposta or "")[:3000],
                 "aviso": "propostas: o dono aplica na tela da vertical"}
     if nome == "reunioes_a_partir":

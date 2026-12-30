@@ -27,12 +27,23 @@ def mascarar(texto: str) -> str:
 
 MODELOS_PLAT = ("qwen3.6-binary-35b-a3b", "qwen3.8-binary-27b", "qwen3-coder-binary-30b-a3b")   # ordem de preferência
 APOSENTADOS = ("binary-abliterated-flash",)   # IAs já gravadas com este nome passam para o modelo padrão
-PRAZO = 150            # segundos, no total, para uma resposta da plat
+PRAZO = 600            # segundos, no total, para uma resposta da plat
 _opus_factory = None   # testes
 
 
 class BinaryPlatErro(RuntimeError):
     pass
+
+
+ULTIMA = {"em": 0.0, "ok": True, "erro": ""}    # último pedido de texto à plat, para a tela inicial dizer a verdade
+
+
+def governar(plat, ws):
+    """Dados de workspace fora de BX_IA_GERAL_BINARY_WORKSPACES (o Core) não vão à Binary plat: o pedido segue só no Opus."""
+    from bx.settings import get_settings
+    if isinstance(plat, BinaryPlat) and ws.slug not in {x.strip() for x in get_settings().ia_geral_binary_workspaces.split(",")}:
+        plat.vetada = True
+    return plat
 
 
 @dataclass
@@ -41,6 +52,7 @@ class BinaryPlat:
     key: str
     model: str
     http: httpx.Client
+    vetada: bool = False   # ver governar()
 
     @classmethod
     def do_ambiente(cls, http: httpx.Client | None = None) -> "BinaryPlat | None":
@@ -54,6 +66,17 @@ class BinaryPlat:
                    http or httpx.Client(timeout=300, verify=os.environ.get("SSL_CERT_FILE") or True))
 
     def _req(self, method: str, path: str, **kw) -> dict:
+        if path != "/chat/completions" or self.vetada:
+            return self._req1(method, path, **kw)
+        try:
+            r = self._req2(method, path, **kw)
+        except (BinaryPlatErro, httpx.TransportError) as e:
+            ULTIMA.update(em=time.monotonic(), ok=False, erro="baixando" if "model_loading" in str(e) else "parada")
+            raise
+        ULTIMA.update(em=time.monotonic(), ok=True, erro="")
+        return r
+
+    def _req2(self, method: str, path: str, **kw) -> dict:
         try:
             return self._req1(method, path, **kw)
         except BinaryPlatErro as e:
@@ -75,6 +98,9 @@ class BinaryPlat:
             raise
 
     def _req1(self, method: str, path: str, **kw) -> dict:
+        if self.vetada:
+            raise BinaryPlatErro("os dados deste workspace não vão para a Binary plat (regra do dono); a IA dele é o Opus e falta "
+                                 "chave ou crédito da Anthropic")
         if not self.key:
             raise BinaryPlatErro(f"{method} {path}: HTTP 401 sem chave da Binary plat no cofre")
         # a plat manda "keepalive" enquanto pensa, e isso zera o timeout do httpx: o prazo total é contado aqui
@@ -114,6 +140,8 @@ class BinaryPlat:
                 betas=["server-side-fallback-2026-07-01"], fallbacks="default", messages=[{"role": "user", "content": mascarar(user)}])
         except anthropic.APIError as e:
             from bx.ia_saude import motivo_opus
+            if self.vetada:
+                raise BinaryPlatErro(f"IA parada: os dados deste workspace não vão para a Binary plat (regra do dono) e {motivo_opus(e)}") from None
             m = "recusou a chave" if "HTTP 401" in str(erro) or "HTTP 403" in str(erro) else "não atendeu"
             raise BinaryPlatErro(f"IA parada: a Binary plat {m} e {motivo_opus(e)}") from None
         texto = "".join(b.text for b in r.content if b.type == "text").strip()

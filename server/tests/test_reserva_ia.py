@@ -5,6 +5,14 @@ import httpx
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _estado_limpo():
+    from bx.executor import binaryplat as bp
+    bp.ULTIMA.update(em=0.0, ok=True, erro="")
+    yield
+    bp.ULTIMA.update(em=0.0, ok=True, erro="")
+
+
 def _plat(status=401, key="k"):
     from bx.executor.binaryplat import BinaryPlat
     return BinaryPlat("https://plat/v1", key, "m", httpx.Client(transport=httpx.MockTransport(
@@ -107,3 +115,37 @@ def test_modelo_baixando_usa_outro_da_plat(stream):
     prontos.clear()
     with pytest.raises(ia.IAIndisponivel, match="baixando"):
         ia._chamar(m, kw, lambda e: None)
+
+
+def test_core_nao_manda_dado_para_a_plat(monkeypatch):
+    from bx import cofre
+    from bx.executor import binaryplat as bp
+    pedidos, visto = [], []
+
+    def f(r):
+        pedidos.append(r.url.path)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "plat"}}]})
+    p = lambda: bp.BinaryPlat("https://plat/v1", "k", "m", httpx.Client(transport=httpx.MockTransport(f)))   # noqa: E731
+    assert bp.governar(p(), NS(slug="binary")).chat("s", "u") == "plat" and len(pedidos) == 1
+    monkeypatch.setattr(cofre, "get", lambda n: "sk" if n == "anthropic_key" else None)
+    monkeypatch.setattr(bp, "_opus_factory", _opus(visto))
+    assert bp.governar(p(), NS(slug="core")).chat("s", "u") == "resposta do opus" and len(pedidos) == 1
+    monkeypatch.setattr(cofre, "get", lambda n: None)
+    with pytest.raises(bp.BinaryPlatErro, match="regra do dono"):
+        bp.governar(p(), NS(slug="core")).chat("s", "u")
+    assert len(pedidos) == 1
+
+
+def test_tela_inicial_nao_diz_pronto_com_a_plat_muda(monkeypatch):
+    from bx import cofre, ia_saude as sa
+    from bx.executor import binaryplat as bp
+    monkeypatch.setattr(sa, "_http_factory", lambda: httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200))))
+    monkeypatch.setattr(cofre, "get", lambda n: None if n.endswith("url") else "chave-" + n)
+    sa._cache.clear()
+    with pytest.raises(bp.BinaryPlatErro):
+        _plat(504)._req("POST", "/chat/completions", json={})
+    ok, txt = sa.plat()
+    assert not ok and "não escreveu" in txt
+    bp.ULTIMA.update(ok=True)
+    assert sa.plat()[0]
+    sa._cache.clear()

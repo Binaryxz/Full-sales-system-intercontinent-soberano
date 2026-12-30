@@ -318,8 +318,8 @@ def rodar_agora(body: RodarIn, sc: EScope = Depends(escopo("executor.write"))):
     agora = datetime.now(timezone.utc)
     plat = None
     if m == "on":
-        from bx.executor.binaryplat import BinaryPlat
-        plat = _plat_factory() if _plat_factory else BinaryPlat.do_ambiente()
+        from bx.executor.binaryplat import BinaryPlat, governar
+        plat = governar(_plat_factory() if _plat_factory else BinaryPlat.do_ambiente(), sc.ws)
     run = S.executar_tarefa(sc.db, sc.ws, a, p, t, f"manual-{agora:%Y%m%dT%H%M%S%f}", m, plat, agora)
     if run is None:
         raise HTTPException(409, "esta tarefa acabou de ser disparada; tente de novo")
