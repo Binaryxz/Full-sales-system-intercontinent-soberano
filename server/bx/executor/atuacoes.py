@@ -47,6 +47,9 @@ def _m(metrica, alvo, direcao="min", periodo="dia", unidade="", origem=""):
     return {"metrica": metrica, "alvo": alvo, "direcao": direcao, "periodo": periodo, "unidade": unidade, "origem": origem}
 
 
+GABRIEL = "[@Gabriel](mention://user/2/Gabriel)"
+NOTA_BR = {"59": GABRIEL, "*": "[@Aline](mention://user/31/Aline)"}
+
 ATUACOES: list[dict] = [
     # ================================================================ BINARY
     {
@@ -63,11 +66,16 @@ ATUACOES: list[dict] = [
             _t("medir", "medir_metas", horarios=["09:30"]),
             _t("aprender", "atualizar_aprendizados", horarios=["09:33"]),
             _t("rag", "sincronizar_rag", horarios=["09:35"]),
-            _t("pendentes", "rascunhar_respostas", 30, intervalo_min=60, janela="09:00-18:00", alvo="esperando_nos"),
-            _t("followup", "rascunhar_respostas", 100, horarios=["09:40"], alvo="sem_resposta_deles", dias_min=2,
-               regra="só quem leu e não respondeu há 2+ dias; máx. 1 follow-up a cada 7 dias na caixa new"),
-            _t("disparo", "verificar_legado", 400, horarios=["10:30"], metrica="disparos",
-               regra="~400 em lotes de 50; FAILED > 20% ontem → sem leads novos; nunca repetir telefone+modelo"),
+            _t("respostas_111", "rascunhar_respostas", 30, intervalo_min=20, janela="09:47-20:50", alvo="esperando_nos", caixas={"2": [111]},
+               nota_para=NOTA_BR,
+               regra="roteiro E1 a E5 na ordem, uma etapa por mensagem. Quem já conversou antes (recuperação) não repete o começo: cite o projeto "
+                     "e pergunte se segue o interesse. Recusa: agradeça uma vez. Bet: só operação regulamentada."),
+            _t("caixa_new", "rascunhar_respostas", 20, intervalo_min=60, janela="09:50-18:50", alvo="esperando_nos", caixas={"2": [59]},
+               nota_para=NOTA_BR, aviso="Caixa new: é só sugestão, a resposta é sua.",
+               regra="conversa em andamento com o dono: responda ao ponto exato, sem recomeçar roteiro"),
+            _t("outras_caixas", "rascunhar_respostas", 10, intervalo_min=60, janela="09:55-18:55", alvo="esperando_nos", caixas={"2": [66, 107, 58]},
+               nota_para=NOTA_BR, aviso="Lead de outra caixa: a regra é só listar. Aprove apenas se quiser responder por aqui.",
+               regra="lead de outra caixa: sugira só o próximo passo"),
             _t("relatorio", "relatorio_diario", horarios=["18:10"]),
         ],
         "metas": [
@@ -93,10 +101,11 @@ ATUACOES: list[dict] = [
             _t("medir", "medir_metas", horarios=["09:20"]),
             _t("aprender", "atualizar_aprendizados", horarios=["09:22"]),
             _t("rag", "sincronizar_rag", horarios=["09:25"]),
-            _t("pendentes", "rascunhar_respostas", 20, intervalo_min=60, janela="09:30-17:30", alvo="esperando_nos"),
-            _t("disparo", "verificar_legado", 400, horarios=["12:00"], metrica="disparos",
-               regra="teto = min(400, tier × 0,8); só com opt-in < 365 dias; follow-ups D+2, D+5, D+10"),
-            _t("relatorio", "relatorio_diario", horarios=["17:45"]),
+            _t("respostas", "rascunhar_respostas", 20, intervalo_min=15, janela="09:00-17:30", alvo="esperando_nos", caixas={"8": [101]},
+               nota_para={"*": GABRIEL},
+               regra="sempre em inglês, tom humano, assina 'Aline from Binary XZ'. Pediu os modelos: descreva os 3 e mande o link de agenda. "
+                     "Interesse: diga que está passando para o Gabriel, com o link de agenda. Negativo: educado e encerra, sem oferta."),
+            _t("relatorio", "relatorio_diario", horarios=["17:30"]),
         ],
         "metas": [
             _m("reunioes", 3, origem="europa settings.yaml: goal_meetings_per_day 3"),
@@ -174,11 +183,17 @@ ATUACOES: list[dict] = [
                         "Claude Opus (vídeo)"],
         "credenciais": [{"nome": n, "onde": "legado"} for n in ("ELEVENLABS_API_KEY", "META_APP_SECRET", "UPLOAD_POST_API_KEY",
                                                                   "token YouTube (login por código)")] + [BINARY_PLAT],
+        "marcas_regras": {
+            "binaryxz-br": "Instagram Brasil: vitrine de produto, tecnologia e cases, em português. Nada de conteúdo informativo ou dica.",
+            "binaryxz-eu": "Instagram Europa: a mesma vitrine, escrita em inglês, com euro e dólar. Nunca citar Pix.",
+            "binaryxz-yt": "YouTube, vídeo principal de 4 a 10 minutos: história de empresa ou passo a passo de negócio, roteiro próprio, fato com fonte.",
+            "binaryxz-yts": "YouTube Shorts de 20 a 60 segundos sobre negócios e fintech, cada um com um gancho próprio."},
         "tetos": {"gerar_pautas": 7, "video_opus": 7},
         "tarefas": [
-            _t("pautas", "gerar_pautas", 4, horarios=["08:00"], marcas={"binaryxz-br": 2, "binaryxz-eu": 1, "binaryxz-yt": 1}),
-            _t("video", "video_opus", 4, horarios=["08:30"], marcas={"binaryxz-br": 2, "binaryxz-eu": 1, "binaryxz-yt": 1},
-               regra="Binary IG e vídeo de produto novo só saem com o 'aprovado' explícito do dono"),
+            _t("pautas_youtube", "gerar_pautas", 5, dias="1-7", horarios=["06:00"], marcas={"binaryxz-yt": 1, "binaryxz-yts": 4}),
+            _t("pautas_instagram", "gerar_pautas", 2, dias="1,3,5", horarios=["06:05"], marcas={"binaryxz-br": 1, "binaryxz-eu": 1}),
+            _t("video", "video_opus", 5, dias="1-7", horarios=["08:30"], marcas={"binaryxz-yt": 1, "binaryxz-yts": 4},
+               regra="a produção do vídeo depende da fábrica, que não está neste servidor. Binary IG e produto novo só com o 'aprovado' do dono"),
         ],
         "metas": [_m("posts", 7, "max", origem="fábrica brands/*: posts_por_dia_max (br 2, eu 1, yt 1, yts 3)")],
     },
@@ -246,17 +261,19 @@ ATUACOES: list[dict] = [
         "credenciais": [{"nome": n, "onde": "legado"} for n in ("META_WHATSAPP_TOKEN", "CHATWOOT_API_TOKEN", "CORE_TIER")] + [CHATWOOT_PLAT, BINARY_PLAT],
         "tetos": {"rascunhar_respostas": 300, "verificar_legado": 700},
         "tarefas": [
-            _t("medir", "medir_metas", horarios=["09:30"]),
-            _t("aprender", "atualizar_aprendizados", horarios=["09:33"]),
+            _t("medir", "medir_metas", horarios=["09:30", "17:37"]),
+            _t("aprender", "atualizar_aprendizados", horarios=["09:33", "17:40"]),
             _t("rag", "sincronizar_rag", horarios=["09:35"]),
-            _t("pendentes", "rascunhar_respostas", 30, intervalo_min=60, janela="10:13-19:13", alvo="esperando_nos"),
-            _t("followup", "rascunhar_respostas", 300, horarios=["09:40"], alvo="sem_resposta_deles", dias_min=2,
-               regra="interessados e cadastro primeiro; máx. 2 follow-ups por lead; 1º toque só UTILITY"),
-            _t("disparo", "verificar_legado", 700, horarios=["10:15"], metrica="disparos",
-               regra="teto = tier da Meta somando follow-ups; sobe um degrau por dia (100→250→500→700); lotes de 25/15 s"),
-            _t("relatorio", "relatorio_diario", horarios=["19:20"]),
+            _t("respostas", "rascunhar_respostas", 30, intervalo_min=20, janela="09:37-18:40", alvo="esperando_nos", caixas={"9": [112]},
+               regra="objetivo: o escritório mandar, ele mesmo, CNPJ e e-mail para a minuta. Nunca citar nem confirmar dado da Receita. Sem call nem "
+                     "reunião. 'Não tenho interesse': pergunte o motivo uma vez. Desconfiança: transparência sobre o cadastro público de CNPJ. "
+                     "Bloqueio judicial ou SISBAJUD: responda só NAO_ENVIAR."),
+            _t("retomada", "rascunhar_respostas", 30, intervalo_min=60, janela="10:37-17:37", alvo="janela_sem_retorno", caixas={"9": [112]},
+               regra="dentro das 24 h: um benefício que ainda não foi dito, frase curta, e o pedido de CNPJ e e-mail para a minuta"),
+            _t("relatorio", "relatorio_diario", horarios=["18:45"]),
         ],
         "metas": [
+            _m("minutas", 3, origem="rotina Core: 3 escritórios por dia mandam CNPJ e e-mail"),
             _m("lidos", 700, origem="agent_monitor_core PLAYBOOK: meta de 700 lidos/dia"),
             _m("primeira_resposta_min", 60, "max", unidade="min", origem="Core: responder escritório em < 1 h"),
             _m("esperando_resposta", 5, "max", origem="scanner"),
@@ -279,9 +296,15 @@ ATUACOES: list[dict] = [
         "repos": ["deepfake"], "rotinas": ["plataforma_social"],
         "ferramentas": ["fábrica (/play) marca core-pt", "Binary plat (pautas)", "Claude Opus (vídeo)"],
         "credenciais": [{"nome": "ELEVENLABS_API_KEY", "onde": "legado"}, BINARY_PLAT],
+        "marcas_regras": {
+            "core-pt": "Instagram da Core: notícia tributária ou de estrutura internacional, fato com fonte (lei, órgão oficial ou veículo). CTA 'Comenta CORE'. "
+                       "Nunca 'não pagar imposto', '0% de imposto' ou blindagem. Nunca tema sobre informação indo para o governo ou a Receita."},
         "tetos": {"gerar_pautas": 3, "video_opus": 3},
-        "tarefas": [_t("pautas", "gerar_pautas", 3, horarios=["08:00"], marcas={"core-pt": 3}),
-                    _t("video", "video_opus", 3, horarios=["08:30"], marcas={"core-pt": 3})],
+        "tarefas": [
+            _t("pautas", "gerar_pautas", 3, dias="1-7", horarios=["06:10"], marcas={"core-pt": 3}),
+            _t("video", "video_opus", 3, dias="1-7", horarios=["08:30"], marcas={"core-pt": 3},
+               regra="a produção do vídeo depende da fábrica, que não está neste servidor"),
+        ],
         "metas": [_m("posts", 3, "max", origem="fábrica brands/core-pt: posts_por_dia_max 3")],
     },
 ]

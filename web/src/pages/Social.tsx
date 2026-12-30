@@ -37,9 +37,7 @@ export default function Social() {
       <Async q={q}>
         {(v) => !v.disponivel ? (
           <div className="notice small" data-testid="social-off" style={{ display: "block" }}>
-            <strong>Vídeo e publicação automática ainda não estão ligados.</strong> A fábrica de vídeo não está instalada neste servidor, e o
-            token da Meta guardado precisa das permissões de Instagram para o sistema postar e ler métricas. Até lá, use a fila acima: aprove,
-            copie a legenda, poste pelo app e marque como publicado.
+            <strong>Vídeo ainda não é produzido aqui.</strong> A fábrica de vídeo não está instalada neste servidor. Post de imagem funciona pela fila acima.
           </div>
         ) : (
           <>
@@ -180,12 +178,15 @@ function Gaveta({ id, v, fechar }: { id: string; v: Visao; fechar: () => void })
 }
 
 type PostA = { id: string; marca: string; status: string; tema: string | null; gancho: string | null; legenda: string | null; cta: string | null;
-  criado: string; motivo: string | null; permalink: string | null; publicado_em: string | null };
+  criado: string; motivo: string | null; tem_imagem: boolean; erro: string | null; incerto: boolean; permalink: string | null; publicado_em: string | null };
+type Conta = { id: string; usuario: string | null };
+type Insta = { modo: string; token: boolean; faltam: string[]; erro: string | null; contas: Conta[]; para_ligar: Conta[] };
 type Fila = { pode_aprovar: boolean; aprovar: PostA[]; prontos: PostA[]; publicados: PostA[] };
 
 function PostsAgente() {
   const { slug, can } = useWs();
   const q = useApi<Fila>(`/w/${slug}/social/agente`);
+  const ig = useApi<Insta>(`/w/${slug}/social/instagram`);
   const [aba, setAba] = useState<"aprovar" | "prontos" | "publicados">("aprovar");
   const [msg, setMsg] = useState<string | null>(null);
   const [gerando, setGerando] = useState(false);
@@ -213,6 +214,7 @@ function PostsAgente() {
         </div>
       </div>
       {msg && <div className="small" role="status" style={{ marginTop: 8 }}>{msg}</div>}
+      <Async q={ig}>{(v) => <Instagram v={v} feito={ig.reload} />}</Async>
       <Async q={q}>{(f) => (
         <>
           <div className="row tabs" role="tablist" style={{ marginTop: 12 }}>
@@ -220,24 +222,100 @@ function PostsAgente() {
               <button key={k} role="tab" aria-selected={aba === k} className={`btn sm ${aba === k ? "" : "ghost"}`} onClick={() => setAba(k)}>{l} ({f[k].length})</button>))}
           </div>
           {!f[aba].length && <div className="state">{aba === "aprovar" ? "Nenhum post esperando você. Clique em Gerar posts agora." : aba === "prontos" ? "Nenhum post aprovado esperando publicação." : "Nenhum post marcado como publicado."}</div>}
-          <div style={{ display: "grid", gap: 12 }}>{f[aba].map((p) => <CartaoPost key={p.id} p={p} pode={f.pode_aprovar} feito={q.reload} />)}</div>
+          <div style={{ display: "grid", gap: 12 }}>{f[aba].map((p) => <CartaoPost key={p.id} p={p} pode={f.pode_aprovar} contas={ig.data?.contas ?? []} feito={q.reload} />)}</div>
         </>)}
       </Async>
     </section>
   );
 }
 
-function CartaoPost({ p, pode, feito }: { p: PostA; pode: boolean; feito: () => void }) {
+function Instagram({ v, feito }: { v: Insta; feito: () => void }) {
+  const { slug } = useWs();
+  const [err, setErr] = useState<string | null>(null);
+  const [posts, setPosts] = useState<{ id: string; legenda: string; permalink: string; em: string; curtidas: number | null; comentarios: number | null; alcance: number | null; salvos: number | null }[] | null>(null);
+  async function ligar(id: string, l: boolean) {
+    setErr(null);
+    try { await api(`/w/${slug}/social/instagram/contas`, { method: "POST", body: { conta_id: id, ligar: l } }); feito(); } catch (e) { setErr((e as ApiError).message); }
+  }
+  async function ver(id: string) {
+    setErr(null);
+    try { setPosts((await api<{ itens: NonNullable<typeof posts> }>(`/w/${slug}/social/instagram/${id}/posts`)).itens); } catch (e) { setErr((e as ApiError).message); }
+  }
+  return (
+    <div className="card tight" style={{ marginTop: 12 }} data-testid="instagram">
+      <strong>Instagram</strong>
+      {!v.token && <div className="small">Falta o token da Meta. Guarde no cofre, no campo "Meta · token normal".</div>}
+      {v.erro && <div className="small" role="alert">A Meta respondeu: {v.erro}</div>}
+      {v.token && v.faltam.length > 0 && <div className="small">O token guardado não tem estas permissões: {v.faltam.join(", ")}. Gere um token com elas e guarde no cofre, no campo "Meta · token normal".</div>}
+      {v.contas.map((c) => <div key={c.id} className="row" style={{ gap: 8, marginTop: 6 }}><span>@{c.usuario}</span>
+        <button className="btn sm ghost" onClick={() => ver(c.id)}>Ver desempenho</button><button className="btn sm ghost" onClick={() => ligar(c.id, false)}>Desligar</button></div>)}
+      {v.para_ligar.map((c) => <div key={c.id} className="row" style={{ gap: 8, marginTop: 6 }}><span>@{c.usuario}</span><button className="btn sm" onClick={() => ligar(c.id, true)}>Ligar aqui</button></div>)}
+      {v.contas.length > 0 && v.modo !== "on" && <div className="small">Publicação em {v.modo}: ligue em Começar o dia, Ligar tudo.</div>}
+      {posts && <div className="tablewrap"><table><thead><tr><th>Post</th><th>Alcance</th><th>Curtidas</th><th>Comentários</th><th>Salvos</th></tr></thead>
+        <tbody>{posts.map((p) => <tr key={p.id}><td className="small"><a href={p.permalink} target="_blank" rel="noreferrer noopener">{p.legenda || when(p.em)}</a></td>
+          <td>{p.alcance ?? "—"}</td><td>{p.curtidas ?? "—"}</td><td>{p.comentarios ?? "—"}</td><td>{p.salvos ?? "—"}</td></tr>)}</tbody></table></div>}
+      {err && <div className="small" role="alert">Falhou: {err}</div>}
+    </div>
+  );
+}
+
+/** Arte simples com o gancho do post (1080x1350). Quem tem arte própria envia a dela. */
+async function arte(texto: string, marca: string): Promise<Blob> {
+  const c = document.createElement("canvas"); c.width = 1080; c.height = 1350;
+  const g = c.getContext("2d")!;
+  const f = g.createLinearGradient(0, 0, 1080, 1350); f.addColorStop(0, "#06231a"); f.addColorStop(1, "#04100c");
+  g.fillStyle = f; g.fillRect(0, 0, 1080, 1350);
+  g.fillStyle = "#9debca"; g.fillRect(90, 120, 72, 8);
+  let corpo = 92, linhas: string[] = [];
+  for (; corpo > 40; corpo -= 6) {
+    g.font = `600 ${corpo}px "Inter Tight", Inter, sans-serif`; linhas = [""];
+    for (const w of texto.split(/\s+/)) { const t = (linhas[linhas.length - 1] + " " + w).trim(); if (g.measureText(t).width > 900 && linhas[linhas.length - 1]) linhas.push(w); else linhas[linhas.length - 1] = t; }
+    if (linhas.length * corpo * 1.18 <= 860 && linhas.every((l) => g.measureText(l).width <= 900)) break;
+  }
+  g.fillStyle = "#f1f7f4"; g.textBaseline = "top";
+  linhas.forEach((l, i) => g.fillText(l, 90, 200 + i * corpo * 1.18));
+  g.fillStyle = "#9debca"; g.font = '500 34px "JetBrains Mono", monospace'; g.fillText(marca.startsWith("core") ? "CORE" : "BINARY XZ", 90, 1210);
+  return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error("arte"))), "image/jpeg", 0.92));
+}
+
+/** Qualquer imagem vira JPEG numa proporção que o Instagram aceita (4:5 a 1.91:1), com fundo quando precisa. */
+async function preparar(file: File): Promise<Blob> {
+  const b = await createImageBitmap(file);
+  const r = Math.min(Math.max(b.width / b.height, 0.8), 1.91), W = 1080, Hh = Math.round(W / r);
+  const c = document.createElement("canvas"); c.width = W; c.height = Hh;
+  const g = c.getContext("2d")!; g.fillStyle = "#04100c"; g.fillRect(0, 0, W, Hh);
+  const k = Math.min(W / b.width, Hh / b.height); g.drawImage(b, (W - b.width * k) / 2, (Hh - b.height * k) / 2, b.width * k, b.height * k);
+  return new Promise((ok, no) => c.toBlob((x) => (x ? ok(x) : no(new Error("imagem"))), "image/jpeg", 0.92));
+}
+
+function CartaoPost({ p, pode, contas, feito }: { p: PostA; pode: boolean; contas: Conta[]; feito: () => void }) {
   const { slug } = useWs();
   const [leg, setLeg] = useState(p.legenda ?? "");
   const [extra, setExtra] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [copiado, setCopiado] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [conta, setConta] = useState("");
+  const [v, setV] = useState(0);
+  const alvo = conta || contas[0]?.id || "";
+  async function imagem(fonte: File | null) {
+    setBusy(true); setErr(null);
+    try {
+      const blob = fonte ? await preparar(fonte) : await arte(p.gancho || p.tema || "", p.marca);
+      const fd = new FormData(); fd.append("arquivo", blob, "post.jpg");
+      const r = await fetch(`/api/w/${slug}/social/agente/${p.id}/imagem`, { method: "POST", body: fd, credentials: "same-origin", headers: { "X-BX-CSRF": "1" } });
+      if (!r.ok) throw new Error((await r.json().catch(() => null))?.detail ?? `erro ${r.status}`);
+      setV(v + 1); feito();
+    } catch (e) { setErr((e as Error).message || "não consegui ler a imagem"); } finally { setBusy(false); }
+  }
+  function publicar() {
+    const nome = contas.find((c) => c.id === alvo)?.usuario;
+    if (window.confirm(`Publicar agora em @${nome}?`)) manda(`/social/agente/${p.id}/instagram`, { conta_id: alvo, confirmo: true });
+  }
   async function manda(path: string, body: unknown) {
     setBusy(true); setErr(null);
     try { await api(`/w/${slug}${path}`, { method: "POST", body }); feito(); }
-    catch (e) { setErr((e as ApiError).message); } finally { setBusy(false); }
+    catch (e) { setErr((e as ApiError).message); if ((e as ApiError).status === 502) feito(); } finally { setBusy(false); }
   }
   const decidir = (aprovar: boolean) => manda(`/executor/outbox/${p.id}/decisao`,
     { aprovar, motivo: aprovar ? null : extra.trim(), texto: aprovar && leg.trim() && leg !== p.legenda ? leg : null });
@@ -254,12 +332,20 @@ function CartaoPost({ p, pode, feito }: { p: PostA; pode: boolean; feito: () => 
       {novo && pode ? <textarea aria-label="Legenda" rows={5} maxLength={4000} value={leg} onChange={(e) => setLeg(e.target.value)} style={{ width: "100%", marginTop: 8 }} />
         : <div className="small" style={{ whiteSpace: "pre-wrap", marginTop: 8 }}>{p.legenda ?? "Sem legenda."}</div>}
       {p.cta && <div className="small muted" style={{ marginTop: 6 }}>Chamada: {p.cta}</div>}
+      {p.tem_imagem && <img src={`/api/w/${slug}/social/agente/${p.id}/imagem?v=${v}`} alt={`Imagem do post: ${p.tema ?? ""}`} style={{ display: "block", width: 180, borderRadius: 10, marginTop: 8 }} />}
+      {(novo || pronto) && pode && <div className="row" style={{ marginTop: 8, flexWrap: "wrap" }}>
+        <button className="btn sm ghost" disabled={busy} onClick={() => imagem(null)}>{p.tem_imagem ? "Refazer arte" : "Criar arte"}</button>
+        <label className="btn sm ghost">Enviar imagem<input type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) imagem(f); }} /></label></div>}
+      {pronto && p.erro && <div className="small" role="alert">Última tentativa: {p.erro}</div>}
       {novo && pode && <div className="row" style={{ marginTop: 10, flexWrap: "wrap" }}>
         <button className="btn sm" disabled={busy} onClick={() => decidir(true)}>Aprovar</button>
         <input aria-label="Motivo da rejeição" placeholder="Motivo (para rejeitar)" value={extra} onChange={(e) => setExtra(e.target.value)} />
         <button className="btn sm ghost" disabled={busy || !extra.trim()} onClick={() => decidir(false)}>Rejeitar</button></div>}
       {pronto && <div className="row" style={{ marginTop: 10, flexWrap: "wrap" }}>
-        <button className="btn sm" onClick={copiar}>{copiado ? "Copiado" : "Copiar legenda"}</button>
+        {pode && contas.length > 0 && <>
+          {contas.length > 1 && <select aria-label="Conta" value={alvo} onChange={(e) => setConta(e.target.value)}>{contas.map((c) => <option key={c.id} value={c.id}>@{c.usuario}</option>)}</select>}
+          <button className="btn sm" disabled={busy || !p.tem_imagem} title={p.tem_imagem ? "" : "Crie ou envie a imagem antes"} onClick={publicar}>{busy ? "Aguarde..." : p.incerto ? "Conferir e publicar" : "Publicar no Instagram"}</button></>}
+        <button className="btn sm ghost" onClick={copiar}>{copiado ? "Copiado" : "Copiar legenda"}</button>
         {pode && <><input aria-label="Link do post" placeholder="Link do post (opcional)" value={extra} onChange={(e) => setExtra(e.target.value)} />
           <button className="btn sm ghost" disabled={busy} onClick={() => manda(`/social/agente/${p.id}/publicado`, { permalink: extra.trim() || null })}>Já postei</button></>}</div>}
       {p.permalink && <a className="small" href={p.permalink} target="_blank" rel="noreferrer noopener">ver publicado</a>}

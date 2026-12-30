@@ -111,6 +111,73 @@ async def importar(arquivo: UploadFile = File(...), sc: Scope = Depends(scoped("
     return {"gravados": gravados}
 
 
+def _iniciar_varredura(dias: int, actor: str) -> threading.Thread:
+    """Varre em segundo plano. Quem chama já pegou `_running`; a thread solta no fim."""
+    def job():
+        from bx.db.session import factory
+        s = get_settings()
+        try:
+            if _runner:
+                snap = _runner(s.chatwoot_url, None, dias)
+            else:
+                from bx import cofre
+                from bx.scanner.chatwoot import meta_graph, scan
+                mt = s.meta_token.get_secret_value() if s.meta_token else cofre.get("meta_token")
+                snap = scan(s.chatwoot_url, cofre.chatwoot_token(), days=dias, meta=meta_graph(mt) if mt else None, log=lambda m: None)
+            with factory()() as db:
+                _gravar(db, snap, actor)
+                _podar(db)
+                db.commit()
+        except Exception as e:   # noqa: BLE001
+            print(f"[scanner] varredura falhou: {type(e).__name__}"[:200], flush=True)
+        finally:
+            _running.release()
+    t = threading.Thread(target=job, daemon=True)
+    t.start()
+    return t
+
+
+AUTOMATICA = "sistema:varredura"
+
+
+def _podar(db, manter: int = 5) -> None:
+    """Fotos automáticas são grandes: ficam só as últimas de cada workspace. Foto feita ou importada por gente não sai."""
+    from sqlalchemy import delete
+    from bx.db.models import ScanSnapshot
+    for ws in db.scalars(select(Workspace)):
+        ids = list(db.scalars(select(ScanSnapshot.id).where(ScanSnapshot.workspace_id == ws.id, ScanSnapshot.created_by == AUTOMATICA)
+                              .order_by(ScanSnapshot.id.desc()).offset(manter)))
+        if ids:
+            db.execute(delete(ScanSnapshot).where(ScanSnapshot.id.in_(ids)))
+
+
+_tentou: dict = {}
+
+
+def talvez_varrer(db, ws, agora) -> bool:
+    """Varredura diária sozinha, a partir das 7h (antes das medições das 9h30). Uma tentativa a cada 3 h se falhar."""
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+    from bx import cofre
+    from bx.db.models import IntegrationSetting, KillSwitchRow, ScanSnapshot
+    if agora.astimezone(ZoneInfo("America/Sao_Paulo")).hour < 7 or not (_runner or cofre.chatwoot_token()):
+        return False
+    if db.scalar(select(IntegrationSetting.mode).where(IntegrationSetting.workspace_id == ws.id, IntegrationSetting.integration == "scanner")) != "on" or \
+            db.scalar(select(KillSwitchRow.id).where(KillSwitchRow.workspace_id == ws.id, KillSwitchRow.released_at.is_(None), (KillSwitchRow.scope == "workspace")
+                      | ((KillSwitchRow.scope == "integration") & (KillSwitchRow.value == "scanner"))).limit(1)):
+        return False
+    ult = db.scalar(select(ScanSnapshot.generated_at).where(ScanSnapshot.workspace_id == ws.id).order_by(ScanSnapshot.generated_at.desc()).limit(1))
+    if (ult and agora - ult < timedelta(hours=20)) or (_tentou.get("em") and agora - _tentou["em"] < timedelta(hours=3)):
+        return False
+    if not _running.acquire(blocking=False):
+        return False
+    _tentou["em"] = agora
+    t = _iniciar_varredura(14, AUTOMATICA)
+    if _runner:
+        t.join()
+    return True
+
+
 @router.post("/w/{ws_slug}/scanner/rodar")
 def rodar(dias: int = 30, sc: Scope = Depends(scoped("scanner.write"))):
     """Varredura ao vivo (somente leitura) em segundo plano. Precisa de BX_CHATWOOT_TOKEN e da integração `scanner`
@@ -134,23 +201,7 @@ def rodar(dias: int = 30, sc: Scope = Depends(scoped("scanner.write"))):
     audit(sc.db, actor, "scanner.rodar", workspace_id=sc.ws.id, detail={"dias": dias})
     sc.db.commit()
 
-    def job():
-        from bx.db.session import factory
-        try:
-            if _runner:
-                snap = _runner(s.chatwoot_url, None, dias)
-            else:
-                from bx.scanner.chatwoot import meta_graph, scan
-                mt = s.meta_token.get_secret_value() if s.meta_token else __import__('bx.cofre').cofre.get('meta_token')
-                meta = meta_graph(mt) if mt else None
-                snap = scan(s.chatwoot_url, tok, days=dias, meta=meta, log=lambda m: None)
-            with factory()() as db:
-                _gravar(db, snap, actor)
-                db.commit()
-        finally:
-            _running.release()
-    t = threading.Thread(target=job, daemon=True)
-    t.start()
+    t = _iniciar_varredura(dias, actor)
     if _runner:
         t.join()
     return {"iniciado": True, "dias": dias}

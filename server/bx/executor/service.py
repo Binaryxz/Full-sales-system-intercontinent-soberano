@@ -4,8 +4,8 @@ Regras que não dependem de configuração:
 - integração `executor` do workspace em off → nada roda; dry_run → tarefas internas (R0, plataforma) rodam, nada
   vai para a Binary plat e nada entra na outbox; on → executa. Kill switch do workspace, da integração `executor`
   ou da atuação (`exec:<atuação>`) desliga na hora.
-- tudo que toca o mundo (mensagem, ligação, post) entra na outbox como `aguardando_aprovacao`. O envio é de quem
-  tem a ferramenta (agente legado hoje), e só do que foi aprovado.
+- tudo que toca o mundo (mensagem, ligação, nota, post) entra na outbox como `aguardando_aprovacao`. Quem entrega é
+  `chatwoot_vivo.despachar`, só o que uma pessoa aprovou depois de ligar o envio, conferindo a conversa na hora.
 - falha da IA não libera nada: o item fica sem rascunho e a execução registra o erro.
 - texto com promessa falsa ("vimos seu interesse", "você pediu"…) é descartado mesmo que a IA escreva.
 - plano novo só com tipo conhecido, executor certo e quantidade ≤ teto da atuação.
@@ -93,6 +93,8 @@ def semear(db: Db, ws: Workspace, actor: str = "seed") -> dict:
                                  racional="Plano inicial: rotina estabelecida nos repositórios " + ", ".join(a["repos"]),
                                  autor=actor, autor_tipo="seed", decidido_por=actor, decidido_em=datetime.now(timezone.utc)))
             n["planos"] += 1
+        else:
+            n["planos"] += _atualizar_plano_seed(db, ws, a, actor)
         for rid in a.get("rotinas", []):
             r = rot.get(rid)
             if not r:
@@ -102,6 +104,22 @@ def semear(db: Db, ws: Workspace, actor: str = "seed") -> dict:
                     n["aprendizados"] += aprender(db, ws, a["id"], tipo, texto, {"rotina": rid}, f"repositório: {r['origem']}", actor)
     db.flush()
     return n
+
+
+def _atualizar_plano_seed(db: Db, ws: Workspace, a: dict, actor: str) -> int:
+    """A rotina do código mudou: se ninguém mexeu no plano, a versão nova entra; se alguém mexeu, vira proposta."""
+    p = plano_ativo(db, ws, a["id"])
+    if p is None or p.tarefas == a["tarefas"]:
+        return 0
+    if any(x.tarefas == a["tarefas"] for x in db.scalars(select(ActuationPlan).where(
+            ActuationPlan.workspace_id == ws.id, ActuationPlan.atuacao == a["id"], ActuationPlan.status != "substituido"))):
+        return 0
+    seed = p.autor_tipo == "seed"
+    novo = propor(db, ws, a["id"], json.loads(json.dumps(a["tarefas"])), "Rotina corrigida para seguir a operação original: caixas, horários e quantidades.",
+                  actor, "seed")
+    if seed:
+        decidir(db, ws, novo, True, actor, "plano inicial sem edição de ninguém: atualizado para a rotina original")
+    return 1
 
 
 def aprender(db: Db, ws: Workspace, atuacao: str, tipo: str, texto: str, evidencia: dict, fonte: str, actor: str,
@@ -273,6 +291,19 @@ def _dia_local(a: dict, quando: datetime) -> str:
     return quando.astimezone(ZoneInfo(a["fuso"])).strftime("%Y-%m-%d")
 
 
+_CNPJ = re.compile(r"\d{2}\.?\s*\d{3}\.?\s*\d{3}\s*/?\s*\d{4}\s*-?\s*\d{2}")
+_MAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
+
+
+def _minutas(convs: list[dict], fim: float) -> int:
+    """Escritórios que mandaram, eles mesmos, CNPJ e e-mail nas últimas 24 h (meta da Core: 3 por dia)."""
+    n = 0
+    for cv in convs:
+        t = " ".join(m.get("texto") or "" for m in cv.get("historico") or [] if m.get("de") == "contato" and fim - (m.get("t") or 0) <= 86400)
+        n += bool(_CNPJ.search(t) and _MAIL.search(t))
+    return n
+
+
 def medidas_scanner(a: dict, s: ScanSnapshot | None) -> dict[str, float]:
     ids, caixas = _escopo(a, s)
     if not caixas:
@@ -292,6 +323,8 @@ def medidas_scanner(a: dict, s: ScanSnapshot | None) -> dict[str, float]:
     elif out_ini:
         for k, campo in (("taxa_optout", "conversas_optout"), ("taxa_reclamacao", "conversas_reclamacao")):
             m[k] = round(soma(campo) / out_ini, 4)
+    if a["id"] == "core_outbound":
+        m["minutas"] = _minutas(conversas_do_escopo(a, s), s.generated_at.timestamp())
     tempos = [(i.get("primeira_resposta_mediana_min"), (i.get("janela") or {}).get("conversas_ativas") or 0) for i in caixas]
     tempos = [(t, n) for t, n in tempos if t is not None and n]
     if tempos:
@@ -414,43 +447,105 @@ def _rag(c: Ctx) -> tuple[str, dict]:
     return "executada", {"colecao": cid, "caracteres": len(texto)}
 
 
+ALVOS_VIVOS = ("esperando_nos", "janela_sem_retorno")
+
+
 def _candidatas(c: Ctx) -> list[dict]:
-    s = _snap(c.db, c.ws)
-    convs = conversas_do_escopo(c.a, s)
+    """Quem precisa de mensagem. Com o Chatwoot ligado lê as caixas da tarefa agora; sem ele usa a última varredura."""
+    from bx.executor import chatwoot_vivo as vivo
     alvo = c.p.get("alvo", "esperando_nos")
-    corte = (s.generated_at.timestamp() if s else 0) - 86400 * int(c.p.get("dias_min", 0))
-    bloqueio = {"nao_contatar", "perdido", "perdido_valor", "fup_desligado", "cliente", "sem_interesse", "nao-ligar-nunca"}
-    out = []
-    for cv in convs:
-        if bloqueio & set(cv.get("labels") or []) or (cv.get("classes") or {}).get("optout"):
-            continue
-        if alvo == "esperando_nos" and cv.get("sem_resposta_nossa"):
-            out.append(cv)
-        elif alvo == "sem_resposta_deles" and cv.get("iniciada_por") == "nos" and not any(
-                m.get("de") == "contato" for m in cv.get("historico") or []) and (cv.get("ultima_atividade") or 0) <= corte:
-            out.append(cv)
-    abertos = set(c.db.scalars(select(ExecAction.destino_ref).where(ExecAction.workspace_id == c.ws.id,
-                                                                     ExecAction.atuacao == c.a["id"], ExecAction.status.in_(ABERTOS))))
-    out = [cv for cv in out if f"chatwoot:{cv['account_id']}/{cv['id']}" not in abertos]
-    out.sort(key=lambda cv: -(cv.get("ultima_atividade") or 0))
-    return out
+    caixas = c.p.get("caixas") or {}
+    c.leitura = {"fonte": "varredura"}
+    if not caixas and alvo in ALVOS_VIVOS and vivo.ligado(c.db, c.ws):
+        # sem caixa fixa na tarefa (e-mail, redes): as caixas vêm da última varredura; a leitura é a de agora
+        por: dict[str, set] = {}
+        for cv in conversas_do_escopo(c.a, _snap(c.db, c.ws)):
+            if cv.get("inbox_id"):
+                por.setdefault(str(cv["account_id"]), set()).add(int(cv["inbox_id"]))
+        caixas = {k: sorted(v) for k, v in por.items()}
+    if caixas and alvo in ALVOS_VIVOS and vivo.ligado(c.db, c.ws):
+        out, fora, erros = [], {}, []
+        for conta, ids in caixas.items():
+            r = vivo.ler(c.db, c.ws, int(conta), [int(i) for i in ids], alvo, nomes_bloqueados=config(c.db, c.ws).get("nomes_bloqueados"),
+                         agora=c.agora.timestamp())
+            out += r["conversas"]
+            fora = {k: fora.get(k, 0) + v for k, v in r["fora"].items()}
+            erros += [r["erro"]] if r["erro"] else []
+        c.leitura = {"fonte": "chatwoot ao vivo", "fora": {k: v for k, v in fora.items() if v}, **({"erro": erros[0]} if erros else {})}
+    elif alvo == "janela_sem_retorno":
+        return []
+    else:
+        s = _snap(c.db, c.ws)
+        convs = conversas_do_escopo(c.a, s)
+        ids = {int(i) for v in caixas.values() for i in v}
+        corte = (s.generated_at.timestamp() if s else 0) - 86400 * int(c.p.get("dias_min", 0))
+        from bx.executor.chatwoot_vivo import BLOQUEIO
+        out = []
+        for cv in convs:
+            if (ids and cv.get("inbox_id") not in ids) or BLOQUEIO & set(cv.get("labels") or []) or (cv.get("classes") or {}).get("optout"):
+                continue
+            if alvo == "esperando_nos" and cv.get("sem_resposta_nossa"):
+                out.append(cv)
+            elif alvo == "sem_resposta_deles" and cv.get("iniciada_por") == "nos" and not any(
+                    m.get("de") == "contato" for m in cv.get("historico") or []) and (cv.get("ultima_atividade") or 0) <= corte:
+                out.append(cv)
+    # a pessoa escreveu de novo depois do rascunho: o velho cai e entra um novo
+    abertas = {x.destino_ref: x for x in c.db.scalars(select(ExecAction).where(
+        ExecAction.workspace_id == c.ws.id, ExecAction.tipo == "mensagem", ExecAction.status.in_(ABERTOS)))}
+    livres = []
+    for cv in out:
+        x = abertas.get(f"chatwoot:{cv['account_id']}/{cv['id']}")
+        if x is not None:
+            if x.status != "aguardando_aprovacao" or not cv.get("ultima_msg_id") or (x.conteudo or {}).get("ultima_msg_id") == cv["ultima_msg_id"]:
+                continue
+            x.status, x.resultado = "expirado", {**(x.resultado or {}), "erro": "a conversa andou; saiu um rascunho novo"}
+        livres.append(cv)
+    livres.sort(key=lambda cv: -(cv.get("ultima_atividade") or 0))
+    return livres
+
+
+AGENDAR = re.compile(r"agendar|agenda|reuniao|marcar|horario|pode ser (as|amanha|hoje)|\bas \d{1,2} ?h|\bcall\b|meeting|schedule|book a")
+
+
+def _nota_agenda(c: Ctx, cv: dict, hist: str) -> bool:
+    """Regra do dono: quem quer agendar gera nota privada COM histórico para quem marca. Vai para a mesma fila."""
+    ult = next((m["texto"] for m in reversed(cv.get("historico") or []) if m.get("de") == "contato"), "")
+    if not c.p.get("nota_para") or not AGENDAR.search(_norm(ult)):
+        return False
+    try:
+        resumo = c.plat.chat("Escreva uma nota interna em português, 5 a 8 linhas, sem inventar nada: quando e por onde a pessoa entrou, o que quer "
+                             "(solução, escopo, prazo, condição falada), por que esfriou, o que disse agora, horários citados. "
+                             "O que não estiver na conversa, escreva 'não informado'.", f"Conversa:\n{hist}", 500)
+    except (BinaryPlatErro, KeyError, ValueError):
+        resumo = "Histórico: não consegui resumir, ler a conversa acima."
+    mencao = (c.p["nota_para"] or {}).get(str(cv.get("inbox_id"))) or c.p["nota_para"].get("*")
+    c.db.add(ExecAction(workspace_id=c.ws.id, atuacao=c.a["id"], run_id=c.run.id, tipo="nota", risco="R1",
+                        destino_ref=f"chatwoot:{cv['account_id']}/{cv['id']}", status="aguardando_aprovacao", expira_em=c.agora + timedelta(hours=48),
+                        conteudo={"texto": f"{mencao} pessoa quer agendar, por favor marcar.\n\n{resumo[:1800]}", "contato": cv.get("contato"),
+                                  "ultima_do_contato": mascarar(ult)[:300]}))
+    return True
 
 
 def _rascunhar(c: Ctx) -> tuple[str, dict]:
     cands = _candidatas(c)[: c.qtd or 0]
     if c.modo != "on":
-        return "simulada", {"candidatas": len(cands), "alvo": c.p.get("alvo")}
+        return "simulada", {"candidatas": len(cands), "alvo": c.p.get("alvo"), "leitura": c.leitura}
     if c.plat is None:
         return "falhou", {"erro": "BX_BINARY_PLAT_KEY ausente", "candidatas": len(cands)}
+    if not cands:
+        return "executada", {"candidatas": 0, "rascunhos": 0, "leitura": c.leitura}
     regras = _texto_aprendizados(c)
     rag_id = config(c.db, c.ws).get("rag", {}).get(c.a["id"])
-    from bx.verticais.service import prompt_do_sdr  # o prompt do SDR da vertical (editável na tela) manda
+    from bx.verticais.service import prompt_do_sdr, rotina_da_atuacao  # o prompt do SDR da vertical (editável na tela) manda
     base = prompt_do_sdr(c.db, c.ws, c.a["id"]) or f"Você escreve a PRÓXIMA mensagem do time comercial ({c.a['nome']})."
     from bx import atendimento as reunioes
     system = (base + "\nSiga as regras do dono e os aprendizados abaixo. Nunca diga que a pessoa pediu, se cadastrou ou "
               "demonstrou interesse. Uma mensagem curta, uma etapa por vez, no idioma da conversa. Se a pessoa pediu para "
-              "sair, responda apenas: NAO_ENVIAR." + reunioes.regra(c.db, c.ws) + "\n\n" + regras[:12000])
-    feitos, erros, bloqueados = 0, 0, 0
+              "sair, responda apenas: NAO_ENVIAR. Nunca confirme reunião e nunca invente horário livre: diga que vai mandar as opções. "
+              "Não escreva dados que a conversa não traz." + (f"\nNESTA CAIXA: {c.p['regra']}" if c.p.get("regra") else "") + reunioes.regra(c.db, c.ws)
+              + "\n\n# ROTINA DA OPERAÇÃO (o roteiro e as etapas daqui mandam)\n" + rotina_da_atuacao(c.db, c.ws, c.a["id"])[:16000]
+              + "\n\n" + regras[:12000])
+    feitos, erros, bloqueados, notas = 0, 0, 0, 0
     for cv in cands:
         hist = "\n".join(f"{'NÓS' if m['de'] == 'nos' else 'CONTATO'}: {m.get('texto', '')}" for m in (cv.get("historico") or [])[-12:])
         contexto = ""
@@ -458,7 +553,7 @@ def _rascunhar(c: Ctx) -> tuple[str, dict]:
             if rag_id:
                 contexto = "\n".join(c.plat.buscar(rag_id, hist[-1500:], 4))
             texto = c.plat.chat(system, f"Contexto recuperado:\n{contexto}\n\nConversa:\n{hist}\n\nObjetivo: "
-                                        f"{'responder a última mensagem do contato' if c.p.get('alvo') == 'esperando_nos' else 'follow-up de quem não respondeu'}.")
+                                        f"{'responder a última mensagem do contato' if c.p.get('alvo') == 'esperando_nos' else 'retomar quem parou de responder, com um benefício que ainda não foi dito'}.")
         except (BinaryPlatErro, KeyError, ValueError) as e:
             erros += 1
             c.run.erro = str(e)[:500]
@@ -470,12 +565,14 @@ def _rascunhar(c: Ctx) -> tuple[str, dict]:
                             destino_ref=f"chatwoot:{cv['account_id']}/{cv['id']}", status="aguardando_aprovacao",
                             expira_em=c.agora + timedelta(hours=20),
                             conteudo={"texto": texto[:2000], "inbox_id": cv["inbox_id"], "alvo": c.p.get("alvo"),
+                                      "ultima_msg_id": cv.get("ultima_msg_id"), "aviso": c.p.get("aviso"),
                                       "ultima_do_contato": mascarar(next((m["texto"] for m in reversed(cv.get("historico") or [])
                                                                           if m.get("de") == "contato"), ""))[:300],
                                       "contato": cv.get("contato"), "modelo": c.plat.model}))
         feitos += 1
+        notas += _nota_agenda(c, cv, hist)
     st = "falhou" if erros and not feitos else "executada"
-    return st, {"candidatas": len(cands), "rascunhos": feitos, "erros_ia": erros, "bloqueados_por_regra": bloqueados}
+    return st, {"candidatas": len(cands), "rascunhos": feitos, "erros_ia": erros, "bloqueados_por_regra": bloqueados, "notas": notas, "leitura": c.leitura}
 
 
 def _ligacoes(c: Ctx) -> tuple[str, dict]:
@@ -516,7 +613,7 @@ def _pautas(c: Ctx) -> tuple[str, dict]:
     for marca, n in marcas.items():
         try:
             bruto = c.plat.chat("Você é editor de conteúdo. Responda só JSON: lista de objetos {tema, gancho, legenda, cta}. "
-                                "Nada de promessa de retorno financeiro; fatos verificáveis.\n" + regras[:6000],
+                                "Nada de promessa de retorno financeiro; fatos verificáveis.\n" + (c.a.get("marcas_regras") or {}).get(marca, "") + "\n" + regras[:6000],
                                 f"Marca {marca}: gere {n} pautas para hoje.", 1500)
             itens = json.loads(bruto[bruto.find("["): bruto.rfind("]") + 1])
         except (BinaryPlatErro, ValueError) as e:
@@ -628,6 +725,18 @@ def tick(db: Db, agora: datetime | None = None, plat_factory=None) -> dict:
             _avisar_pendentes(db, ws, agora)
         except Exception:   # noqa: BLE001 — aviso nunca para o heartbeat
             pass
+        try:
+            from bx.executor import chatwoot_vivo
+            chatwoot_vivo.despachar(db, ws, agora)
+        except Exception as e:   # noqa: BLE001 — a entrega nunca para o heartbeat
+            db.rollback()
+            print(f"[envio] {ws.slug}: {type(e).__name__}"[:200], flush=True)
+        try:
+            from bx.api.scanner import talvez_varrer
+            talvez_varrer(db, ws, agora)
+        except Exception as e:   # noqa: BLE001
+            db.rollback()
+            print(f"[scanner] {ws.slug}: {type(e).__name__}"[:200], flush=True)
         try:
             from bx import email_zoho
             email_zoho.despachar(db, ws)

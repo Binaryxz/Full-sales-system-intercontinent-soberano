@@ -201,6 +201,12 @@ def prompt_do_sdr(db: Db, ws: Workspace, atuacao: str) -> str | None:
     return None
 
 
+def rotina_da_atuacao(db: Db, ws: Workspace, atuacao: str) -> str:
+    """Texto da rotina atual das verticais que têm esta atuação (é o roteiro que a IA segue ao escrever)."""
+    ts = [r.texto for v in lista(db, ws) if v.ativo and atuacao in (v.atuacoes or []) and (r := rotina_atual(db, ws, v.code))]
+    return ts[0] if ts else ""
+
+
 # ------------------------------------------------------------------ importação
 def importar(db: Db, ws: Workspace, v: Vertical, lote: imp.Lote, arquivo: str, por: str) -> dict:
     b = ImportBatch(workspace_id=ws.id, vertical=v.code, arquivo=arquivo[:300], tipo="lote", por=por, resumo={})

@@ -725,18 +725,18 @@ def test_executor_metas_planos_outbox_tokens_e_analise(app_client):
     assert r["status"] == "executada" and r["resultado"]["medidas"]["esperando_resposta"] == 6
     m = {x["metrica"]: x for x in d.get("/api/w/binary/executor/metas?atuacao=binary_sdr_whatsapp").json()["binary_sdr_whatsapp"]}
     assert m["esperando_resposta"]["status"] == "fora" and m["esperando_resposta"]["fonte"] == "scanner"
-    r = d.post("/api/w/binary/executor/rodar", json={"atuacao": "binary_sdr_whatsapp", "tarefa": "pendentes"}, headers=H).json()
+    r = d.post("/api/w/binary/executor/rodar", json={"atuacao": "binary_sdr_whatsapp", "tarefa": "outras_caixas"}, headers=H).json()
     assert r["status"] == "simulada" and r["resultado"]["candidatas"] == 1
     assert d.get("/api/w/binary/executor/outbox").json()["itens"] == []
     # on: Binary plat rascunha → outbox aguardando aprovação; texto proibido é descartado
     d.patch("/api/w/binary/integrations/executor", json={"mode": "on", "reason": "teste"}, headers=H)
     EX._plat_factory = lambda: FakePlat("Olá! Vimos seu interesse no Fintech OS")
     try:
-        r = d.post("/api/w/binary/executor/rodar", json={"atuacao": "binary_sdr_whatsapp", "tarefa": "pendentes"}, headers=H).json()
+        r = d.post("/api/w/binary/executor/rodar", json={"atuacao": "binary_sdr_whatsapp", "tarefa": "outras_caixas"}, headers=H).json()
         assert r["resultado"]["bloqueados_por_regra"] == 1 and r["resultado"]["rascunhos"] == 0
         fake = FakePlat()
         EX._plat_factory = lambda: fake
-        r = d.post("/api/w/binary/executor/rodar", json={"atuacao": "binary_sdr_whatsapp", "tarefa": "pendentes"}, headers=H).json()
+        r = d.post("/api/w/binary/executor/rodar", json={"atuacao": "binary_sdr_whatsapp", "tarefa": "outras_caixas"}, headers=H).json()
     finally:
         EX._plat_factory = None
     assert r["resultado"]["rascunhos"] == 1 and "quanto custa" in fake.chamadas[0]
@@ -771,7 +771,7 @@ def test_executor_metas_planos_outbox_tokens_e_analise(app_client):
     assert r1["tarefas"] >= 2 and r2["tarefas"] == 0
     d = login(app_client, "diretor@binaryxz.com")
     runs = d.get("/api/w/binary/executor/execucoes?atuacao=binary_sdr_whatsapp").json()["itens"]
-    assert {"medir", "aprender", "pendentes"} <= {r["tarefa"] for r in runs if r["slot"].startswith("2027-01-04")}
+    assert {"medir", "aprender", "outras_caixas"} <= {r["tarefa"] for r in runs if r["slot"].startswith("2027-01-04")}
     # vídeo só pela sessão Opus; ela conclui
     v = d.post("/api/w/binary/executor/rodar", json={"atuacao": "binary_sdr_whatsapp", "tarefa": "video"}, headers=H).json()
     assert v["status"] == "aguardando_opus"

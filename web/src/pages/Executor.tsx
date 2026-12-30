@@ -12,7 +12,7 @@ type Atuacao = { id: string; nome: string; fuso: string; repos: string[]; ferram
 type Visao = { modo: string; config: { autonomia_claude: string; reunioes_a_partir?: string }; heartbeat_ligado: boolean; tick_s: number; instancias: { instancia: string; ultimo: string; vivo: boolean; ticks: number }[];
   tipos: Record<string, { executor: string; risco: string; descricao: string }>; atuacoes: Atuacao[]; outbox: Record<string, number>; binary_plat: { url: string; modelo: string; chave_configurada: boolean } };
 type Meta = { id: string; metrica: string; periodo: string; alvo: number; direcao: string; unidade: string; ativo: boolean; origem: string; valor: number | null; dia: string | null; fonte: string | null; status: string };
-type Acao = { id: string; atuacao: string; tipo: string; risco: string; destino_ref: string | null; conteudo: Record<string, any>; status: string; decidido_por: string | null; motivo: string | null; expira_em: string | null; criado_em: string };
+type Acao = { id: string; atuacao: string; tipo: string; risco: string; destino_ref: string | null; conteudo: Record<string, any>; resultado?: Record<string, any>; status: string; decidido_por: string | null; motivo: string | null; expira_em: string | null; criado_em: string };
 
 const KIND: Record<string, string> = { ok: "ok", fora: "bad", sem_dado: "muted", inativa: "muted", executada: "ok", simulada: "tracked", falhou: "bad", pulada: "muted",
   aguardando_opus: "warn", aguardando_legado: "warn", ativo: "ok", proposto: "warn", rejeitado: "bad", substituido: "muted", on: "ok", dry_run: "warn", off: "muted",
@@ -270,6 +270,38 @@ function Rodar({ atuacao, tarefas }: { atuacao: string; tarefas: Tarefa[] }) {
   );
 }
 
+type EnvioV = { ligado: boolean; desde: string | null; pausado: string | null; falta: string[]; aprovados_na_fila: number };
+
+function Envio() {
+  const { slug, can } = useWs();
+  const q = useApi<EnvioV>(`/w/${slug}/executor/envio`);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<ApiError | null>(null);
+  async function mudar(ligar: boolean) {
+    if (ligar && !window.confirm("Ligar o envio? A partir de agora, cada mensagem, nota ou ligação que você aprovar sai de verdade no Chatwoot.")) return;
+    setBusy(true); setErr(null);
+    try { await api(`/w/${slug}/executor/envio`, { method: "POST", body: { ligar, confirmo: true } }); q.reload(); }
+    catch (e) { setErr(e as ApiError); } finally { setBusy(false); }
+  }
+  return (
+    <Async q={q}>{(v) => (
+      <section className="card tight" style={{ marginBottom: 12 }} data-testid="envio">
+        <div className="row" style={{ justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+          <div><strong>Envio pelo Chatwoot: {v.pausado ? "pausado" : v.ligado ? "ligado" : "desligado"}</strong>
+            <div className="small muted">{v.pausado ? `Parou sozinho: ${v.pausado}. Veja os itens com falha e ligue de novo.`
+              : v.ligado ? "O que você aprovar sai das 8h às 21h. Antes de mandar, o sistema confere se a conversa mudou e se a pessoa pediu para sair."
+              : "Hoje, aprovar não envia nada. Ligue para o que você aprovar sair de verdade. O que foi aprovado antes de ligar não sai."}</div>
+            {v.falta.length > 0 && <div className="small" role="alert">Ainda não sai nada porque {v.falta.join("; ")}.</div>}</div>
+          {can("executor.approve") && (v.ligado && !v.pausado
+            ? <button className="btn sm ghost" disabled={busy} onClick={() => mudar(false)}>Desligar envio</button>
+            : <button className="btn sm" disabled={busy} onClick={() => mudar(true)}>Ligar envio</button>)}
+        </div>
+        {err && <ErrorBox e={err} />}
+      </section>)}
+    </Async>
+  );
+}
+
 function Outbox({ sel, mudou }: { sel: string; mudou: () => void }) {
   const { slug, can } = useWs();
   const [status, setStatus] = useState("aguardando_aprovacao");
@@ -286,11 +318,12 @@ function Outbox({ sel, mudou }: { sel: string; mudou: () => void }) {
   }
   return (
     <>
+      <Envio />
       <div className="row" style={{ gap: 8, marginBottom: 8 }}>
         <select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
           {["aguardando_aprovacao", "aprovado", "em_envio", "enviado", "rejeitado", "falhou", "expirado"].map((s) => <option key={s} value={s}>{s.replace("_", " ")}</option>)}
         </select>
-        <span className="small muted">Aprovado aqui = liberado para o agente que tem a ferramenta enviar. Rejeição exige motivo e vira dado para a análise.</span>
+        <span className="small muted">Com o envio ligado, o que você aprovar sai em até alguns minutos. Rejeição exige motivo e vira aprendizado.</span>
       </div>
       {err && <ErrorBox e={err} />}
       <Async q={q} isEmpty={(d) => !d.itens.length}>
@@ -303,7 +336,10 @@ function Outbox({ sel, mudou }: { sel: string; mudou: () => void }) {
                   <Badge v={x.status.replace("_", " ")} kind={KIND[x.status]} />
                 </div>
                 {x.tipo === "email" && <div className="small"><strong>{x.conteudo.empresa}</strong> · assunto: {x.conteudo.assunto}</div>}
-                {(x.tipo === "mensagem" || x.tipo === "email") && <>
+                {x.conteudo.aviso && x.status === "aguardando_aprovacao" && <div className="small"><Badge v={x.conteudo.aviso} kind="warn" /></div>}
+                {x.resultado?.erro && <div className="small" role="alert">{x.status === "falhou" ? "Não saiu: " : ""}{x.resultado.erro}</div>}
+                {(x.tipo === "mensagem" || x.tipo === "email" || x.tipo === "nota") && <>
+                  {x.tipo === "nota" && <div className="small muted">Nota interna, o cliente não vê.</div>}
                   {x.conteudo.ultima_do_contato && <div className="small muted">Contato ({x.conteudo.contato || "—"}): “{x.conteudo.ultima_do_contato}”</div>}
                   {x.status === "aguardando_aprovacao" && can("executor.approve")
                     ? <textarea aria-label="Texto" rows={3} style={{ width: "100%" }} value={edit[x.id] ?? x.conteudo.texto} onChange={(e) => setEdit({ ...edit, [x.id]: e.target.value })} />

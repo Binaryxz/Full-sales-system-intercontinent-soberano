@@ -34,8 +34,8 @@ DIRETAS = [
 ]
 # nunca pela IA (nem com aprovação)
 PROIBIDAS = [
-    r"ia-geral(/.*)?", r"executor/tokens(/.*)?", r"kill-switches/[^/]+/release", r"executor/outbox/.*",
-    r"executor/planos/[^/]+/decisao", r"social/posts/[^/]+/decisao", r"social/agente/[^/]+/publicado", r"prospect/leads/[^/]+/decisao", r"ai/tools/.*",
+    r"ia-geral(/.*)?", r"executor/tokens(/.*)?", r"kill-switches/[^/]+/release", r"executor/outbox/.*", r"executor/envio",
+    r"executor/planos/[^/]+/decisao", r"social/posts/[^/]+/decisao", r"social/agente/[^/]+/(publicado|instagram|imagem)", r"social/instagram/contas", r"prospect/leads/[^/]+/decisao", r"ai/tools/.*",
     r"catalog/[^/]+/decision", r"members(/.*)?", r"audit(/.*)?",
 ]
 

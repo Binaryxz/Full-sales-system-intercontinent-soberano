@@ -366,6 +366,45 @@ def leitura(body: LeituraIn, sc: EScope = Depends(escopo("executor.write", "exec
     return {"ok": True}
 
 
+# ------------------------------------------------------------------ envio (liga/desliga a entrega do que foi aprovado)
+def _envio(sc) -> dict:
+    from bx.executor import chatwoot_vivo as vivo
+    env = S.config(sc.db, sc.ws).get("envio") or {}
+    falta = []
+    if S.modo(sc.db, sc.ws) != "on":
+        falta.append("o executor não está ligado")
+    if not vivo.ligado(sc.db, sc.ws):
+        falta.append("a integração Chatwoot não está ligada")
+    if vivo._http() is None:
+        falta.append("o token do Chatwoot não está no cofre")
+    parados = sc.db.scalar(select(func.count()).select_from(ExecAction).where(
+        ExecAction.workspace_id == sc.ws.id, ExecAction.status == "aprovado", ExecAction.tipo.in_(vivo.TIPOS_ENVIO))) or 0
+    return {"ligado": bool(env.get("desde")), "desde": env.get("desde"), "pausado": env.get("pausado"), "falta": falta, "aprovados_na_fila": parados}
+
+
+@router.get("/w/{ws_slug}/executor/envio")
+def ver_envio(sc: EScope = Depends(escopo("executor.read", "executor.read"))):
+    return _envio(sc)
+
+
+class EnvioIn(BaseModel):
+    ligar: bool
+    confirmo: bool = False
+
+
+@router.post("/w/{ws_slug}/executor/envio")
+def mudar_envio(body: EnvioIn, sc: EScope = Depends(escopo("executor.approve"))):
+    """Só uma pessoa liga. Ao ligar, vale o que for aprovado DAQUI PARA A FRENTE: aprovação antiga não dispara."""
+    if sc.agente or sc.ws.is_demo:
+        raise HTTPException(403, "só uma pessoa da direção liga o envio")
+    if body.ligar and not body.confirmo:
+        raise HTTPException(422, "confirme para ligar o envio")
+    S.salvar_config(sc.db, sc.ws, envio={"desde": datetime.now(timezone.utc).isoformat(), "por": sc.actor, "falhas": 0} if body.ligar else {})
+    audit(sc.db, sc.actor, "executor.envio_" + ("ligado" if body.ligar else "desligado"), workspace_id=sc.ws.id)
+    sc.db.commit()
+    return _envio(sc)
+
+
 # ------------------------------------------------------------------ outbox
 @router.get("/w/{ws_slug}/executor/outbox")
 def outbox(status: str | None = "aguardando_aprovacao", atuacao: str | None = None, tipo: str | None = None, limite: int = 100,
@@ -400,7 +439,7 @@ def decidir_acao(aid: str, body: AcaoDecisaoIn, sc: EScope = Depends(escopo("exe
         raise HTTPException(409, f"ação está {x.status}")
     if not body.aprovar and not body.motivo:
         raise HTTPException(422, "rejeição precisa de motivo (vira aprendizado para a análise)")
-    if body.texto and x.tipo in ("mensagem", "email"):
+    if body.texto and x.tipo in ("mensagem", "email", "nota"):
         if S.PROIBIDO.search(S._norm(body.texto)):
             raise HTTPException(422, "texto tem promessa falsa (interesse/cadastro/pedido que a pessoa não fez)")
         x.conteudo = {**x.conteudo, "texto_original": x.conteudo.get("texto"), "texto": body.texto}

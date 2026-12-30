@@ -27,7 +27,7 @@ from bx.settings import get_settings
 
 MAX_BODY = 1_000_000
 MAX_ARQUIVO = 310 * 1024 * 1024   # só nas rotas que recebem arquivo; cada uma ainda aplica o próprio limite
-ROTAS_DE_ARQUIVO = re.compile(r"/api/(cofre/importar|importar-tudo|w/[^/]+/(scanner/importar|verticais/[^/]+/importar|prospect/importar|ia-geral/(com-anexos|stream)))")
+ROTAS_DE_ARQUIVO = re.compile(r"/api/(cofre/importar|importar-tudo|w/[^/]+/(scanner/importar|verticais/[^/]+/importar|prospect/importar|ia-geral/(com-anexos|stream)|social/agente/[^/]+/imagem))")
 
 
 def _sessao_valida(token: str | None) -> bool:

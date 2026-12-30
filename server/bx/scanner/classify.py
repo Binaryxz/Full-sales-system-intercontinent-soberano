@@ -26,12 +26,21 @@ _AUTO = [
     r"posso (te|lhe) ajudar\W*$", r"assistente d[oa] ", r"como posso te ajudar hoje",
     r"thank you for (contacting|your message)", r"out of (the )?office", r"we will (get back|reply)",
     r"automatic reply|auto-?reply|abwesenheit", r"business hours",
+    # padrões vistos na operação da Core (dez/2026)
+    r"(digite|responda|tecle|aperte) \W?\d", r"digite sair|responda pular", r"breve relato do seu caso", r"em poucas palavras",
+    r"nao consegui abrir esse tipo de conte", r"nao (uso|utilizo) mais esse numero", r"nao realizamos atendimentos? via whats",
+    r"(em|de) recesso", r"recesso forense", r"estou de ferias", r"vou encerrar nossa conversa", r"aqui e a nossa recep",
+    r"somente enviar audio", r"deixe (seu recado|sua mensagem)", r"bacana receber seu contato", r"prazer (em )?receber seu contato",
+    r"aguarde (alguns|um pou)", r"para adiantarmos", r"para direcionar", r"explicando sua situa", r"retornaremos",
+    r"fora do (horario|expediente)", r"mensagem automatica",
 ]
 _AUTO_RE = re.compile("|".join(f"(?:{p})" for p in _AUTO))
 _MENU = re.compile(r"(?:^|\s)\[?\s?\d\s?\]?\s?[-–).]")
 OPTOUT = re.compile(r"(^|:\*?\s*)\s*(sair|sai|pare|parar|stop|unsubscribe|abmelden|remover|nao quero)\b|^.{0,12}\bsair\b|"
                     r"descadastr|nao (me )?(mande|envie)|exclu(a|ir|am)\b.{0,25}(lista|numero|contato|telefone)|"
                     r"remov(a|er|am)\b.{0,25}(lista|numero|contato)|numero nao (pertence|e mais)|"
+                    r"nao autorizo|nao (use|usar|usem) (os )?meus dados|nao entr(ar|e|em) (mais )?em contato|delet(a|ar|e|em) (o |os )?meu|"
+                    r"parem de|me esquec|me (remov|exclu|retir)|sem o meu consentimento|procon|"
                     r"tira(r)? (meu|o meu) (numero|contato)|bloquear (esse|este|o) numero|remove me|opt.?out")
 RECLAMACAO = re.compile(r"\bcu\b|porra|caralho|denunci|golpe|spam|scam|vou (te )?bloquear|onde (vc|voce) viu|"
                         r"nao (mostrei|demonstrei|manifestei|tenho) interesse em nada|nao (fiz|pedi|iniciei) (contato|atendimento)|"
