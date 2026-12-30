@@ -84,3 +84,26 @@ def test_plat_que_so_manda_keepalive_nao_trava(monkeypatch):
     bom = bp.BinaryPlat("https://plat/v1", "k", "m", httpx.Client(transport=httpx.MockTransport(
         lambda r: httpx.Response(200, content=b'  {"choices":[{"message":{"content":"ok"}}]}'))))
     assert bom._chat("s", "u", 10, None) == "ok"
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_modelo_baixando_usa_outro_da_plat(stream):
+    import json
+    from bx import ia_geral as ia
+    from bx.executor.binaryplat import BinaryPlat
+    prontos = {"qwen3.8-binary-27b"}
+
+    def f(r):
+        m = json.loads(r.content)["model"]
+        if m not in prontos:
+            return httpx.Response(503, json={"detail": {"code": "model_loading", "message": f"{m}: baixando 20%"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "sou o " + m}}]})
+    p = BinaryPlat("https://plat/v1", "k", "qwen3.6-binary-35b-a3b", httpx.Client(transport=httpx.MockTransport(f)))
+    assert p.chat("s", "u") == "sou o qwen3.8-binary-27b" and p.model == "qwen3.8-binary-27b"
+    m = ia.BinaryMotor(p, "qwen3.6-binary-35b-a3b")
+    m.usar_stream = stream
+    kw = dict(system="s", messages=[{"role": "user", "content": "oi"}], max_tokens=50)
+    assert "27b" in str(ia._chamar(m, kw, lambda e: None).content[0].text)
+    prontos.clear()
+    with pytest.raises(ia.IAIndisponivel, match="baixando"):
+        ia._chamar(m, kw, lambda e: None)

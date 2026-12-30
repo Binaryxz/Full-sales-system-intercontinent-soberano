@@ -25,6 +25,7 @@ def mascarar(texto: str) -> str:
     return _TEL.sub("<telefone>", _EMAIL.sub("<email>", texto or ""))
 
 
+MODELOS_PLAT = ("qwen3.6-binary-35b-a3b", "qwen3.8-binary-27b", "qwen3-coder-binary-30b-a3b")   # ordem de preferência
 APOSENTADOS = ("binary-abliterated-flash",)   # IAs já gravadas com este nome passam para o modelo padrão
 PRAZO = 150            # segundos, no total, para uma resposta da plat
 _opus_factory = None   # testes
@@ -53,6 +54,27 @@ class BinaryPlat:
                    http or httpx.Client(timeout=300, verify=os.environ.get("SSL_CERT_FILE") or True))
 
     def _req(self, method: str, path: str, **kw) -> dict:
+        try:
+            return self._req1(method, path, **kw)
+        except BinaryPlatErro as e:
+            corpo = kw.get("json") or {}
+            if path != "/chat/completions" or "model_loading" not in str(e):
+                raise
+            # o modelo pedido ainda está baixando na plat: usa outro dela que já esteja pronto
+            for m in MODELOS_PLAT:
+                if m == corpo.get("model"):
+                    continue
+                try:
+                    r = self._req1(method, path, **{**kw, "json": {**corpo, "model": m}})
+                except BinaryPlatErro as e2:
+                    if "model_loading" in str(e2):
+                        continue
+                    raise
+                self.model = m
+                return r
+            raise
+
+    def _req1(self, method: str, path: str, **kw) -> dict:
         if not self.key:
             raise BinaryPlatErro(f"{method} {path}: HTTP 401 sem chave da Binary plat no cofre")
         # a plat manda "keepalive" enquanto pensa, e isso zera o timeout do httpx: o prazo total é contado aqui

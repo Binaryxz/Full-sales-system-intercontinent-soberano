@@ -337,6 +337,9 @@ class BinaryMotor:
                 with motor.plat.http.stream("POST", url, headers=hdr, json=corpo) as r:
                     if r.status_code >= 400:
                         r.read()
+                        if r.status_code == 503:       # modelo baixando: o caminho sem stream troca de modelo
+                            self.falhou = True
+                            return
                         raise IAIndisponivel(_motivo_plat(r.status_code))
                     for linha in r.iter_lines():
                         if not linha.startswith("data:"):
@@ -386,8 +389,10 @@ class BinaryMotor:
                     if cod and int(cod[1]) in (401, 402, 403, 429, 500):
                         raise IAIndisponivel(_motivo_plat(int(cod[1]))) from None
                     raise
+                if "model_loading" in str(e):
+                    raise IAIndisponivel("A Binary plat ainda está baixando os modelos. Tente de novo em alguns minutos.") from None
                 if tentativa == 1 or isinstance(e, BinaryPlatErro):   # 504 do portal: repetir na hora só dobra a espera
-                    raise IAIndisponivel("A Binary plat (modelo 35B) não respondeu a tempo: o servidor dela está fora do ar ou "
+                    raise IAIndisponivel("A Binary plat não respondeu a tempo: o servidor dela está fora do ar ou "
                                          "sobrecarregado agora. Não é o bxsales. Tente de novo em alguns minutos.") from None
         return self._resposta(d["choices"][0]["message"].get("content") or "")
 
