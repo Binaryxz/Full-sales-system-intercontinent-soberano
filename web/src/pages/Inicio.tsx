@@ -29,6 +29,7 @@ export default function Inicio() {
   return (
     <Page k="inicio" title="Começar o dia" art={null} eyebrow="O que falta para o sistema trabalhar"
       lead="Resolva de cima para baixo. Cada linha leva direto para onde se resolve.">
+      <TudoDeUmaVez pronto={() => q.reload()} />
       <Async q={q}>
         {(d) => (
           <>
@@ -57,6 +58,60 @@ export default function Inicio() {
   );
 }
 
+
+/** Um clique: importa o pacote, liga as integrações com chave e liga o envio do que for aprovado, em todos os workspaces da pessoa. */
+function TudoDeUmaVez({ pronto }: { pronto: () => void }) {
+  const { me } = useSession();
+  const inp = useRef<HTMLInputElement>(null);
+  const [passos, setPassos] = useState<{ t: string; ok: boolean | null }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const alvos = me.workspaces.filter((w) => !w.is_demo && w.permissions.includes("fronts.write") && w.permissions.includes("executor.approve"));
+  if (!me.superadmin || !alvos.length) return null;
+  async function rodar(f?: File) {
+    if (inp.current) inp.current.value = "";
+    if (!f || !window.confirm(`Colocar para funcionar em ${alvos.map((w) => w.name).join(" e ")}?\n\n• Importa chaves, histórico, rotinas e bloqueios.\n• Liga as integrações que têm chave.\n• Liga o envio: o que você aprovar daqui para a frente sai de verdade para o cliente.\n\nNada sai sem o seu Aprovar.`)) return;
+    const ps: { t: string; ok: boolean | null }[] = [];
+    const diz = (t: string, ok: boolean | null) => { ps.push({ t, ok }); setPassos([...ps]); };
+    const troca = (t: string, ok: boolean | null) => { ps[ps.length - 1] = { t, ok }; setPassos([...ps]); };
+    setBusy(true); setPassos([]);
+    try {
+      diz("Importando o pacote...", null);
+      let st = await upload<Imp>("/importar-tudo", { arquivo: f });
+      for (let i = 0, falhas = 0; st.rodando && i < 300; i++) {
+        await new Promise((r) => setTimeout(r, 2000));
+        try { st = await api<Imp>("/importar-tudo"); falhas = 0; } catch (e) { if (++falhas > 5) throw e; }
+      }
+      const ruins = st.partes.filter((p) => p.status !== "ok").map((p) => p.nome);
+      const inteiro = !st.rodando && st.partes.length === 4 && !ruins.length;
+      troca(inteiro ? "Pacote importado: chaves, histórico, rotinas e bloqueios." : `Importação incompleta${ruins.length ? `: ${ruins.join(", ")}` : ""}. Por segurança, o envio não foi ligado.`, inteiro);
+      if (!inteiro) return;
+      for (const w of alvos) {
+        try {
+          diz(`${w.name}: ligando...`, null);
+          const r = await api<{ faltam: { integracao: string }[]; kill_switches_ativos: string[] }>(`/w/${w.slug}/inicio/ligar-tudo`, { method: "POST", body: { confirmo: true } });
+          let e = await api<{ ligado: boolean; pausado: string | null; falta: string[] }>(`/w/${w.slug}/executor/envio`);
+          if (!e.falta.length && (!e.ligado || e.pausado)) e = await api(`/w/${w.slug}/executor/envio`, { method: "POST", body: { ligar: true, confirmo: true } });
+          const bom = e.ligado && !e.pausado && !e.falta.length && !r.kill_switches_ativos.length;
+          troca([`${w.name}: ${e.falta.length ? `envio não ligado, ${e.falta.join("; ")}` : "envio ligado"}.`,
+            r.faltam.length ? `Sem chave, ficaram desligadas: ${r.faltam.map((x) => x.integracao).join(", ")}.` : "",
+            r.kill_switches_ativos.length ? `Trava ativa: ${r.kill_switches_ativos.join(", ")}.` : ""].filter(Boolean).join(" "), bom);
+        } catch (e) { troca(`${w.name}: falhou, ${(e as ApiError).message}`, false); }
+      }
+    } catch (e) { troca(`Falhou: ${(e as ApiError).message}`, false); }
+    finally { setBusy(false); pronto(); }
+  }
+  return (
+    <section className="card" style={{ marginBottom: 16 }} data-testid="tudo-de-uma-vez">
+      <h2 style={{ marginTop: 0 }}>Colocar para funcionar</h2>
+      <p className="small muted">Escolha o arquivo importar_tudo.zip. O sistema importa, liga tudo e liga o envio sozinho. Deixe esta tela aberta até terminar.</p>
+      <input ref={inp} type="file" accept=".zip" hidden aria-label="Pacote da operação" onChange={(e) => rodar(e.target.files?.[0])} />
+      <button className="btn" disabled={busy} onClick={() => inp.current?.click()}>{busy ? "Trabalhando..." : "Escolher arquivo e ligar tudo"}</button>
+      {passos.length > 0 && <ul className="small" role="status" style={{ margin: "10px 0 0", paddingLeft: 18 }}>
+        {passos.map((p, i) => <li key={i}><Badge v={p.ok === null ? "andando" : p.ok ? "pronto" : "atenção"} kind={p.ok === null ? "tracked" : p.ok ? "ok" : "bad"} /> {p.t}</li>)}</ul>}
+      {!busy && passos.length > 1 && <p style={{ marginBottom: 0 }}><Link className="btn sm" to={`/w/${alvos[0].slug}/executor`}>Ver as mensagens para aprovar</Link></p>}
+    </section>
+  );
+}
 
 type Conf = {
   chaves: { nome: string; rotulo: string; guardada: boolean; testada: boolean | null }[]; chaves_guardadas: number; chaves_esperadas: number;
