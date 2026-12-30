@@ -551,7 +551,10 @@ def _rascunhar(c: Ctx) -> tuple[str, dict]:
         contexto = ""
         try:
             if rag_id:
-                contexto = "\n".join(c.plat.buscar(rag_id, hist[-1500:], 4))
+                try:
+                    contexto = "\n".join(c.plat.buscar(rag_id, hist[-1500:], 4))
+                except Exception:   # noqa: BLE001 — a base ajuda, mas sem ela o rascunho sai pela rotina e pelos aprendizados
+                    contexto = ""
             texto = c.plat.chat(system, f"Contexto recuperado:\n{contexto}\n\nConversa:\n{hist}\n\nObjetivo: "
                                         f"{'responder a última mensagem do contato' if c.p.get('alvo') == 'esperando_nos' else 'retomar quem parou de responder, com um benefício que ainda não foi dito'}.")
         except (BinaryPlatErro, KeyError, ValueError) as e:

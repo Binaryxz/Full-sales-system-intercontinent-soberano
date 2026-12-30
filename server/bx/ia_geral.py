@@ -224,6 +224,14 @@ def _curto_txt(c, n: int = 2500):
     return t if len(t) <= n else t[:n] + f" …[cortado: {len(t) - n} caracteres a mais; peça um recorte menor se precisar]"
 
 
+def _motivo_plat(status: int) -> str:
+    if status in (401, 403):
+        return "A Binary plat recusou a chave guardada (vencida ou trocada). Gere uma chave nova na plat e guarde em Integrações > Cofre do servidor."
+    if status == 402:
+        return "A Binary plat está sem saldo."
+    return f"A Binary plat não atendeu agora (HTTP {status}). Tente de novo em alguns minutos."
+
+
 class BinaryMotor:
     """Faz o modelo da Binary plat parecer o cliente da Anthropic para o laço de `conversar`."""
 
@@ -315,6 +323,8 @@ class BinaryMotor:
                     return
                 corpo = motor._corpo(system, messages, max_tokens) | {"stream": True}
                 url = f"{motor.plat.base_url}/chat/completions"
+                if not motor.plat.key:
+                    raise IAIndisponivel(_motivo_plat(401))
                 hdr = {"Authorization": f"Bearer {motor.plat.key}", "x-api-key": motor.plat.key}
                 enviado = 0
                 try:
@@ -327,7 +337,7 @@ class BinaryMotor:
                 with motor.plat.http.stream("POST", url, headers=hdr, json=corpo) as r:
                     if r.status_code >= 400:
                         r.read()
-                        raise RuntimeError(f"Binary plat HTTP {r.status_code}")
+                        raise IAIndisponivel(_motivo_plat(r.status_code))
                     for linha in r.iter_lines():
                         if not linha.startswith("data:"):
                             continue
@@ -372,6 +382,9 @@ class BinaryMotor:
             except (httpx.TransportError, BinaryPlatErro) as e:
                 fora = isinstance(e, httpx.TransportError) or any(f"HTTP {c}" in str(e) for c in (502, 503, 504, 524))
                 if not fora:
+                    cod = re.search(r"HTTP (\d{3})", str(e))
+                    if cod and int(cod[1]) in (401, 402, 403, 429, 500):
+                        raise IAIndisponivel(_motivo_plat(int(cod[1]))) from None
                     raise
                 if tentativa == 1 or isinstance(e, BinaryPlatErro):   # 504 do portal: repetir na hora só dobra a espera
                     raise IAIndisponivel("A Binary plat (modelo 35B) não respondeu a tempo: o servidor dela está fora do ar ou "
@@ -899,19 +912,20 @@ def conversar(db: Db, ws: Workspace, actor: str, historico: list[dict], texto: s
                   betas=["server-side-fallback-2026-07-01"], fallbacks="default")
         try:
             resposta = _chamar(client, kw, emit)
-        except IAIndisponivel:
+        except IAIndisponivel as e_plat:
             # a Binary plat não respondeu: se houver chave da Anthropic, o mesmo turno segue no Opus
             if not isinstance(client, BinaryMotor) or not cofre.get("anthropic_key") or _client_factory:
                 raise
             import anthropic
             client = anthropic.Anthropic(api_key=cofre.get("anthropic_key"), max_retries=2, timeout=300)
             if emit:
-                emit({"t": "texto", "d": "_(a Binary plat não respondeu; segui com o Opus)_\n\n"})
+                motivo = "recusou a chave" if "recusou a chave" in str(e_plat) else "não respondeu"
+                emit({"t": "texto", "d": f"_(a Binary plat {motivo}; segui com o Opus)_\n\n"})
             try:
                 resposta = _chamar(client, kw, emit)
             except anthropic.APIStatusError as e:
-                raise IAIndisponivel("A Binary plat não respondeu e o Opus recusou a chamada: "
-                                     + (getattr(e, "message", "") or str(e))[:160]) from None
+                from bx.ia_saude import motivo_opus
+                raise IAIndisponivel(f"{e_plat} O Opus de reserva também não atendeu: {motivo_opus(e)}.") from None
         conteudo_ia = _eco([_bloco(b) for b in resposta.content])
         msgs.append({"role": "assistant", "content": conteudo_ia})
         if resposta.stop_reason == "pause_turn":

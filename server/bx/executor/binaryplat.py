@@ -24,6 +24,9 @@ def mascarar(texto: str) -> str:
     return _TEL.sub("<telefone>", _EMAIL.sub("<email>", texto or ""))
 
 
+_opus_factory = None   # testes
+
+
 class BinaryPlatErro(RuntimeError):
     pass
 
@@ -40,13 +43,15 @@ class BinaryPlat:
         from bx import cofre
         s = get_settings()
         key = s.binary_plat_key.get_secret_value() if s.binary_plat_key else cofre.get("binary_plat_key")
-        if not key:
+        if not key and not cofre.get("anthropic_key"):
             return None
         url = cofre.get("binary_plat_url") or s.binary_plat_url
-        return cls(url.rstrip("/"), key, s.binary_plat_model,
+        return cls(url.rstrip("/"), key or "", s.binary_plat_model,
                    http or httpx.Client(timeout=300, verify=os.environ.get("SSL_CERT_FILE") or True))
 
     def _req(self, method: str, path: str, **kw) -> dict:
+        if not self.key:
+            raise BinaryPlatErro(f"{method} {path}: HTTP 401 sem chave da Binary plat no cofre")
         r = self.http.request(method, f"{self.base_url}{path}", headers={"Authorization": f"Bearer {self.key}", "x-api-key": self.key}, **kw)
         if r.status_code >= 400:
             # nunca repassa o corpo inteiro (pode ecoar dados); só status e um trecho curto
@@ -54,6 +59,37 @@ class BinaryPlat:
         return r.json() if r.content else {}
 
     def chat(self, system: str, user: str, max_tokens: int = 900, model: str | None = None) -> str:
+        try:
+            return self._chat(system, user, max_tokens, model)
+        except (BinaryPlatErro, httpx.TransportError) as e:
+            texto = self._reserva(system, user, max_tokens, e)
+            if texto is None:
+                raise e if isinstance(e, BinaryPlatErro) else BinaryPlatErro(f"a Binary plat não respondeu ({type(e).__name__})") from None
+            return texto
+
+    def _reserva(self, system: str, user: str, max_tokens: int, erro: Exception) -> str | None:
+        """A plat recusou ou caiu: com chave da Anthropic no cofre, o mesmo pedido (já mascarado) segue no Opus."""
+        from bx import cofre
+        chave = cofre.get("anthropic_key")
+        if not chave:
+            return None
+        import anthropic
+        from bx.ia_geral import MODELO
+        try:
+            r = (_opus_factory or (lambda k: anthropic.Anthropic(api_key=k, max_retries=2, timeout=120)))(chave).beta.messages.create(
+                model=MODELO, max_tokens=max_tokens + 4000, system=system, output_config={"effort": "low"},
+                betas=["server-side-fallback-2026-07-01"], fallbacks="default", messages=[{"role": "user", "content": mascarar(user)}])
+        except anthropic.APIError as e:
+            from bx.ia_saude import motivo_opus
+            m = "recusou a chave" if "HTTP 401" in str(erro) or "HTTP 403" in str(erro) else "não atendeu"
+            raise BinaryPlatErro(f"IA parada: a Binary plat {m} e {motivo_opus(e)}") from None
+        texto = "".join(b.text for b in r.content if b.type == "text").strip()
+        if r.stop_reason != "end_turn" or not texto:       # recusa ou texto cortado não vira rascunho
+            raise BinaryPlatErro(f"a Binary plat falhou e o Opus parou em {r.stop_reason}")
+        self.model = MODELO
+        return texto
+
+    def _chat(self, system: str, user: str, max_tokens: int, model: str | None) -> str:
         d = self._req("POST", "/chat/completions", json={
             "model": model or self.model, "max_tokens": max_tokens, "include_reasoning": False, "stream": False,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": mascarar(user)}]})

@@ -182,7 +182,7 @@ def candidatos(nome: str, dados: bytes) -> dict[str, list[str]]:
     return out
 
 
-TESTAVEIS = {"chatwoot_token", "meta_token", "meta_ads_token", "anthropic_key", "elevenlabs_key", "calendly_token"}
+TESTAVEIS = {"binary_plat_key", "chatwoot_token", "meta_token", "meta_ads_token", "anthropic_key", "elevenlabs_key", "calendly_token"}
 
 
 def validar(nome: str, valor: str, http, achados: dict | None = None) -> bool | None:
@@ -198,6 +198,10 @@ def validar(nome: str, valor: str, http, achados: dict | None = None) -> bool | 
             r = http.get("https://graph.facebook.com/v21.0/me", headers={"Authorization": f"Bearer {valor}"})
         elif nome == "anthropic_key":
             r = http.get("https://api.anthropic.com/v1/models", headers={"x-api-key": valor, "anthropic-version": "2023-06-01"})
+        elif nome == "binary_plat_key":
+            url = ((achados or {}).get("binary_plat_url") or [None])[0] or get("binary_plat_url") or get_settings().binary_plat_url
+            r = http.get(url.rstrip("/") + "/models", headers={"Authorization": f"Bearer {valor}", "x-api-key": valor})
+            return False if r.status_code in (401, 403) else True if r.status_code == 200 else None   # plat fora do ar não descarta a chave
         elif nome == "elevenlabs_key":
             r = http.get("https://api.elevenlabs.io/v1/user", headers={"xi-api-key": valor})
         else:

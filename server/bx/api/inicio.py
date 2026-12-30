@@ -28,12 +28,13 @@ def inicio(sc: Scope = Depends(scoped())) -> dict:
     base = f"/w/{ws.slug}"
     itens = []
 
-    itens.append(_item("ia", "IA do chat (Binary plat)", "ok" if (s.binary_plat_key or tem("binary_plat_key")) else "falta",
-                       "Chave da Binary plat no cofre." if (s.binary_plat_key or tem("binary_plat_key")) else "Falta a chave da Binary plat.",
-                       f"{base}/ia-geral", "Abrir o chat"))
-    itens.append(_item("opus", "Opus de reserva", "ok" if tem("anthropic_key") else "atencao",
-                       "Chave guardada. Se a Anthropic estiver sem crédito, a reserva não responde." if tem("anthropic_key")
-                       else "Sem chave da Anthropic: quando a plat cair, o chat para.", f"{base}/integrations", "Ver o cofre"))
+    from bx import ia_saude
+    (p_ok, p_txt), (o_ok, o_txt) = ia_saude.plat(), ia_saude.opus()
+    sem = "" if (p_ok or o_ok) else " Sem nenhuma IA, o chat e as respostas da rotina ficam parados."
+    itens.append(_item("ia", "IA (Binary plat)", "ok" if p_ok else ("atencao" if o_ok else "falta"),
+                       p_txt + (" Por enquanto o Opus assume." if o_ok and not p_ok else sem),
+                       f"{base}/ia-geral" if p_ok else f"{base}/integrations", "Abrir o chat" if p_ok else "Trocar a chave"))
+    itens.append(_item("opus", "Opus de reserva", "ok" if o_ok else "atencao", o_txt, f"{base}/integrations", "Ver o cofre"))
 
     def canal(id, titulo, chave, integ, sem_chave):
         m = modos.get(integ, "off")

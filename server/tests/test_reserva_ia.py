@@ -1,0 +1,66 @@
+"""Chave da Binary plat recusada: a rotina e a IA Geral seguem no Opus; sem Opus, o aviso é claro."""
+from types import SimpleNamespace as NS
+
+import httpx
+import pytest
+
+
+def _plat(status=401, key="k"):
+    from bx.executor.binaryplat import BinaryPlat
+    return BinaryPlat("https://plat/v1", key, "m", httpx.Client(transport=httpx.MockTransport(
+        lambda r: httpx.Response(status, json={"detail": {"code": "unauthorized"}}))))
+
+
+def _opus(visto, stop="end_turn", texto="resposta do opus"):
+    def create(**kw):
+        visto.append(kw)
+        return NS(content=[NS(type="text", text=texto)], stop_reason=stop)
+    return lambda chave: NS(beta=NS(messages=NS(create=create)))
+
+
+def test_rascunho_segue_no_opus_e_mascara(monkeypatch):
+    from bx import cofre
+    from bx.executor import binaryplat as bp
+    visto = []
+    monkeypatch.setattr(cofre, "get", lambda n: "sk" if n == "anthropic_key" else None)
+    monkeypatch.setattr(bp, "_opus_factory", _opus(visto))
+    for p in (_plat(), _plat(503), _plat(key="")):
+        assert p.chat("s", "meu fone 11 98765-4321") == "resposta do opus" and "opus" in p.model
+    assert "98765" not in str(visto)
+    monkeypatch.setattr(bp, "_opus_factory", _opus([], stop="refusal"))
+    with pytest.raises(bp.BinaryPlatErro):
+        _plat().chat("s", "u")
+    monkeypatch.setattr(cofre, "get", lambda n: None)
+    with pytest.raises(bp.BinaryPlatErro, match="401"):
+        _plat().chat("s", "u")
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_ia_geral_avisa_chave_recusada(stream):
+    from bx import ia_geral as ia
+    m = ia.BinaryMotor(_plat(), "m")
+    m.usar_stream = stream
+    with pytest.raises(ia.IAIndisponivel, match="recusou a chave"):
+        ia._chamar(m, dict(system="s", messages=[{"role": "user", "content": "oi"}], max_tokens=50), lambda e: None)
+
+
+def test_cofre_testa_a_chave_da_plat():
+    from bx import cofre
+    r = lambda st: cofre.validar("binary_plat_key", "x" * 20, httpx.Client(transport=httpx.MockTransport(lambda q: httpx.Response(st))))   # noqa: E731
+    assert r(401) is False and r(200) is True and r(503) is None
+
+
+def test_saude_diz_a_verdade(monkeypatch):
+    from bx import cofre, ia_saude as sa
+    st = {"plat": 401, "opus": (400, "Your credit balance is too low")}
+
+    def f(r):
+        return httpx.Response(st["plat"]) if "anthropic" not in r.url.host else httpx.Response(st["opus"][0], text=st["opus"][1])
+    monkeypatch.setattr(sa, "_http_factory", lambda: httpx.Client(transport=httpx.MockTransport(f)))
+    monkeypatch.setattr(cofre, "get", lambda n: None if n.endswith("url") else "chave-" + n)
+    sa._cache.clear()
+    assert sa.plat()[0] is False and "recusou" in sa.plat()[1] and "sem crédito" in sa.opus()[1]
+    st.update(plat=200, opus=(200, "{}"))
+    sa._cache.clear()
+    assert sa.plat()[0] and sa.opus()[0]
+    sa._cache.clear()
