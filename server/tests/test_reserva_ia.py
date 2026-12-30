@@ -64,3 +64,23 @@ def test_saude_diz_a_verdade(monkeypatch):
     sa._cache.clear()
     assert sa.plat()[0] and sa.opus()[0]
     sa._cache.clear()
+
+
+def test_plat_que_so_manda_keepalive_nao_trava(monkeypatch):
+    import time
+    from bx.executor import binaryplat as bp
+
+    class Lento(httpx.SyncByteStream):
+        def __iter__(self):
+            for _ in range(200):
+                time.sleep(0.02)
+                yield b" "
+    monkeypatch.setattr(bp, "PRAZO", 0.2)
+    p = bp.BinaryPlat("https://plat/v1", "k", "m", httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, stream=Lento()))))
+    a = time.monotonic()
+    with pytest.raises(bp.BinaryPlatErro, match="504"):
+        p._req("POST", "/chat/completions", json={})
+    assert time.monotonic() - a < 1.5
+    bom = bp.BinaryPlat("https://plat/v1", "k", "m", httpx.Client(transport=httpx.MockTransport(
+        lambda r: httpx.Response(200, content=b'  {"choices":[{"message":{"content":"ok"}}]}'))))
+    assert bom._chat("s", "u", 10, None) == "ok"

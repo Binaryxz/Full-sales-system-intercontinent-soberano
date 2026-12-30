@@ -54,7 +54,7 @@ def semear(db: Db, ws: Workspace, actor: str = "seed") -> dict:
             if not db.scalar(select(AIAgentVersion.id).where(AIAgentVersion.workspace_id == ws.id, AIAgentVersion.vertical == v["code"],
                                                              AIAgentVersion.papel == papel)):
                 db.add(AIAgentVersion(workspace_id=ws.id, vertical=v["code"], papel=papel, nome=nome, motor="abliterated",
-                                      modelo="binary-abliterated-flash", versao=1, autor=actor, motivo="versão inicial",
+                                      modelo="qwen3.6-binary-35b-a3b", versao=1, autor=actor, motivo="versão inicial",
                                       prompt=prompt.format(nome=v["nome"], produto=v["produto"].get("proposta", ""),
                                                            icp="; ".join(v["icp"].get("segmentos", [])))))
                 n["ias"] += 1
@@ -178,7 +178,7 @@ def nova_ia(db: Db, ws: Workspace, code: str, papel: str, autor: str, motivo: st
         raise ValueError("só o vídeo é feito pelo Opus; as demais IAs rodam na Binary plat ou no Polímata")
     r = AIAgentVersion(workspace_id=ws.id, vertical=code, papel=papel[:40], nome=(nome or (atual.nome if atual else papel))[:120],
                        motor=motor or (atual.motor if atual else "abliterated"),
-                       modelo=(modelo or (atual.modelo if atual else "binary-abliterated-flash"))[:80],
+                       modelo=(modelo or (atual.modelo if atual else "qwen3.6-binary-35b-a3b"))[:80],
                        prompt=(prompt or (atual.prompt if atual else ""))[:50000], versao=ultima + 1, autor=autor, motivo=motivo,
                        remoto=dict(atual.remoto) if atual else {})
     if not r.prompt.strip():

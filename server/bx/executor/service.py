@@ -560,6 +560,8 @@ def _rascunhar(c: Ctx) -> tuple[str, dict]:
         except (BinaryPlatErro, KeyError, ValueError) as e:
             erros += 1
             c.run.erro = str(e)[:500]
+            if erros >= 2 and not feitos:       # IA parada: não segura o executor inteiro esperando conversa por conversa
+                break
             continue
         if not texto or "NAO_ENVIAR" in texto or PROIBIDO.search(_norm(texto)) or reunioes.cita_data_antes(c.db, c.ws, texto):
             bloqueados += 1

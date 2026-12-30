@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import os
 import re
+import time
 from dataclasses import dataclass
 
 import httpx
@@ -24,6 +25,8 @@ def mascarar(texto: str) -> str:
     return _TEL.sub("<telefone>", _EMAIL.sub("<email>", texto or ""))
 
 
+APOSENTADOS = ("binary-abliterated-flash",)   # IAs já gravadas com este nome passam para o modelo padrão
+PRAZO = 150            # segundos, no total, para uma resposta da plat
 _opus_factory = None   # testes
 
 
@@ -52,7 +55,15 @@ class BinaryPlat:
     def _req(self, method: str, path: str, **kw) -> dict:
         if not self.key:
             raise BinaryPlatErro(f"{method} {path}: HTTP 401 sem chave da Binary plat no cofre")
-        r = self.http.request(method, f"{self.base_url}{path}", headers={"Authorization": f"Bearer {self.key}", "x-api-key": self.key}, **kw)
+        # a plat manda "keepalive" enquanto pensa, e isso zera o timeout do httpx: o prazo total é contado aqui
+        fim = time.monotonic() + PRAZO
+        with self.http.stream(method, f"{self.base_url}{path}", headers={"Authorization": f"Bearer {self.key}", "x-api-key": self.key}, **kw) as r:
+            partes = []
+            for p in r.iter_bytes():
+                partes.append(p)
+                if time.monotonic() > fim:
+                    raise BinaryPlatErro(f"{method} {path}: HTTP 504 sem resposta em {PRAZO} s")
+        r = httpx.Response(r.status_code, content=b"".join(partes))
         if r.status_code >= 400:
             # nunca repassa o corpo inteiro (pode ecoar dados); só status e um trecho curto
             raise BinaryPlatErro(f"{method} {path}: HTTP {r.status_code} {r.text[:160]}")
@@ -91,7 +102,7 @@ class BinaryPlat:
 
     def _chat(self, system: str, user: str, max_tokens: int, model: str | None) -> str:
         d = self._req("POST", "/chat/completions", json={
-            "model": model or self.model, "max_tokens": max_tokens, "include_reasoning": False, "stream": False,
+            "model": self.model if model in (None, "", *APOSENTADOS) else model, "max_tokens": max_tokens, "include_reasoning": False, "stream": False,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": mascarar(user)}]})
         return (d["choices"][0]["message"]["content"] or "").strip()
 

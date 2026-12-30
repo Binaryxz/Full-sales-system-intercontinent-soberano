@@ -26,11 +26,11 @@ class Settings(BaseSettings):
     # IA do radar (API compatível com OpenAI do Binary AI OS). A chave vem só de variável de ambiente/cofre.
     radar_ai_url: str = "https://binaryplat.app.runonflux.io/v1"
     radar_ai_key: SecretStr | None = None
-    radar_ai_model: str = "binary-abliterated-flash"
+    radar_ai_model: str = "qwen3.6-binary-35b-a3b"
     # Binary plat como executor (chat + RAG). Chave no cofre, com política só de chat/RAG (sem carteira).
     binary_plat_url: str = "https://binaryplat.app.runonflux.io/v1"
     binary_plat_key: SecretStr | None = None
-    binary_plat_model: str = "binary-abliterated-flash"
+    binary_plat_model: str = "qwen3.6-binary-35b-a3b"   # o "flash" antigo saiu da lista da plat
     # IA Geral: "binary" = modelo obliterado da Binary plat com as mesmas ferramentas; "anthropic" = Opus.
     # Só os workspaces listados usam o modelo da Binary (o Core não manda dados à Binary sem governança).
     ia_geral_motor: str = "binary"
