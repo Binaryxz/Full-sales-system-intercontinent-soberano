@@ -119,14 +119,14 @@ def _chatwoot(db, arqs, ator, slugs) -> dict:
     out = {"conversas": 0, "ja_tinha_mais_nova": []}
     for slug in slugs:
         ws = db.scalar(select(Workspace).where(Workspace.slug == slug))
-        ult = db.scalar(select(ScanSnapshot.generated_at).where(ScanSnapshot.workspace_id == ws.id)
-                        .order_by(ScanSnapshot.generated_at.desc()).limit(1))
-        if ult is not None and (ult if ult.tzinfo else ult.replace(tzinfo=timezone.utc)) >= gerada:
+        # a varredura diária é mais nova porém curta: ela não substitui o histórico longo do pacote
+        if db.scalar(select(ScanSnapshot.id).where(ScanSnapshot.workspace_id == ws.id, ScanSnapshot.generated_at >= gerada,
+                                                   ScanSnapshot.window_days >= int(snap.get("window_days") or 0)).limit(1)):
             out["ja_tinha_mais_nova"].append(slug)
             continue
         if _gravar(db, snap, ator, so_ws=ws):
             db.flush()
-            s = db.scalar(select(ScanSnapshot).where(ScanSnapshot.workspace_id == ws.id).order_by(ScanSnapshot.generated_at.desc()).limit(1))
+            s = db.scalar(select(ScanSnapshot).where(ScanSnapshot.workspace_id == ws.id).order_by(ScanSnapshot.id.desc()).limit(1))
             out["conversas"] += len(s.conversations or [])
     return out
 
