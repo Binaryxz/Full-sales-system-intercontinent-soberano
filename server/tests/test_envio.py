@@ -8,7 +8,8 @@ from sqlalchemy import select
 
 from tests.test_api import H, app_client, login  # noqa: F401
 
-T = datetime(2026, 12, 30, 14, 0, tzinfo=timezone.utc)      # quarta, 11h em São Paulo
+_A = datetime.now(timezone.utc).replace(hour=14, minute=0, second=0, microsecond=0)
+T = _A + timedelta(days=(2 - _A.weekday()) % 7 or 7)           # próxima quarta, 11h em São Paulo (a decisão usa o relógio real)
 
 
 class Chat:

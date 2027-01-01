@@ -25,9 +25,10 @@ def mascarar(texto: str) -> str:
     return _TEL.sub("<telefone>", _EMAIL.sub("<email>", texto or ""))
 
 
-MODELOS_PLAT = ("qwen3.6-binary-35b-a3b", "qwen3.8-binary-27b", "qwen3-coder-binary-30b-a3b")   # ordem de preferência
+MODELOS_PLAT = ("qwen3.6-binary-35b-a3b", "qwen3-coder-binary-30b-a3b", "qwen3.8-binary-27b")   # preferência; o 27B é o mais lento
+MUDOS: dict[str, float] = {}    # modelo -> até quando evitar (travou ou está baixando)
 APOSENTADOS = ("binary-abliterated-flash",)   # IAs já gravadas com este nome passam para o modelo padrão
-PRAZO = 600            # segundos, no total, para uma resposta da plat
+PRAZO = 300            # segundos, no total, para uma resposta da plat
 _opus_factory = None   # testes
 
 
@@ -77,25 +78,28 @@ class BinaryPlat:
         return r
 
     def _req2(self, method: str, path: str, **kw) -> dict:
-        try:
+        """Tenta o modelo pedido; se ele está baixando ou mudo, segue para outro da plat e evita o ruim por um tempo."""
+        corpo = kw.get("json") or {}
+        pedido, agora = corpo.get("model"), time.monotonic()
+        if pedido not in MODELOS_PLAT:
             return self._req1(method, path, **kw)
-        except BinaryPlatErro as e:
-            corpo = kw.get("json") or {}
-            if path != "/chat/completions" or "model_loading" not in str(e):
-                raise
-            # o modelo pedido ainda está baixando na plat: usa outro dela que já esteja pronto
-            for m in MODELOS_PLAT:
-                if m == corpo.get("model"):
-                    continue
-                try:
-                    r = self._req1(method, path, **{**kw, "json": {**corpo, "model": m}})
-                except BinaryPlatErro as e2:
-                    if "model_loading" in str(e2):
-                        continue
+        fila = [pedido] + [m for m in MODELOS_PLAT if m != pedido]
+        bons = [m for m in fila if agora >= MUDOS.get(m, 0.0)]
+        erro: Exception | None = None
+        for m in bons or fila[:1]:
+            try:
+                r = self._req1(method, path, **{**kw, "json": {**corpo, "model": m}})
+            except (BinaryPlatErro, httpx.TimeoutException) as e:
+                baixando, mudo = "model_loading" in str(e), "HTTP 504" in str(e) or isinstance(e, httpx.TimeoutException)
+                if not (baixando or mudo):
                     raise
-                self.model = m
-                return r
-            raise
+                MUDOS[m] = time.monotonic() + (120 if baixando else 1800)
+                erro = erro if erro is not None and not baixando else e
+                continue
+            MUDOS.pop(m, None)
+            self.model = m
+            return r
+        raise erro
 
     def _req1(self, method: str, path: str, **kw) -> dict:
         if self.vetada:

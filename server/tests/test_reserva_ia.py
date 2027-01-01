@@ -9,7 +9,9 @@ import pytest
 def _estado_limpo():
     from bx.executor import binaryplat as bp
     bp.ULTIMA.update(em=0.0, ok=True, erro="")
+    bp.MUDOS.clear()
     yield
+    bp.MUDOS.clear()
     bp.ULTIMA.update(em=0.0, ok=True, erro="")
 
 
@@ -149,3 +151,20 @@ def test_tela_inicial_nao_diz_pronto_com_a_plat_muda(monkeypatch):
     bp.ULTIMA.update(ok=True)
     assert sa.plat()[0]
     sa._cache.clear()
+
+
+def test_modelo_mudo_da_lugar_a_outro_e_e_evitado(monkeypatch):
+    import json
+    from bx.executor import binaryplat as bp
+    pedidos = []
+
+    def f(r):
+        m = json.loads(r.content)["model"]
+        pedidos.append(m)
+        if "35b" in m:
+            return httpx.Response(504)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok " + m}}]})
+    p = lambda: bp.BinaryPlat("https://plat/v1", "k", bp.MODELOS_PLAT[0], httpx.Client(transport=httpx.MockTransport(f)))   # noqa: E731
+    assert "coder" in p().chat("s", "u") and len(pedidos) == 2
+    assert "coder" in p().chat("s", "u") and len(pedidos) == 3      # o mudo nem é tentado de novo
+    assert bp.ULTIMA["ok"]
