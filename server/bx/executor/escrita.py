@@ -115,7 +115,7 @@ _AGENDA = re.compile(r"\b(reuniao|agend\w+|horario|disponib\w+|disponivel|conver
 _CONFIRMA = re.compile(r"\b(pagamento|pix|transferencia|baixa|contrato|deposito|payment|contract)\b[^.!?]{0,50}\b(confirmad|recebid|identificad|"
                        r"aprovad|liberad|compensad|confirmed|received|approved)|\bconfirmado aqui\b|\b(reuniao|call|meeting)\b[^.!?]{0,30}\b(confirmad|"
                        r"agendad|marcad|confirmed|booked|scheduled)|\b(liberar|liberacao)\b[^.!?]{0,40}\b(servico|acesso|conta)\b")
-_MARCA = re.compile(r"\b(confirm(ando|ado|ada|o|amos)|marcad[oa]|agendad[oa]|combinad[oa]|fechad[oa]|te espero|nos vemos|ate (amanha|la)|"
+_MARCA = re.compile(r"\b(confirm\w*|marcad[oa]|marcar\w*|agendad[oa]|agendar\w*|schedul\w*|combinad[oa]|fechad[oa]|te espero|nos vemos|ate (amanha|la)|"
                     r"confirmed|booked|see you)\b")
 _DATA = re.compile(r"\b\d{1,2}/\d{1,2}\b")
 _URL = re.compile(r"(?:https?://|www\.)[^\s)>\]]+", re.I)

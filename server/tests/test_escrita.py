@@ -35,6 +35,8 @@ def test_regras_sem_abertura_nem_numero_de_campanha():
     ("Are you available tomorrow at 10 am for a call?", "", True),
     ("Custa a partir de R$ 9 mil.", "", True),
     ("Perfeito, Fulano. Confirmando então para amanhã, 30/12, às 15h10.", "CONTATO: 15:10 podemos", True),
+    ("Perfeito, Fulano. Vou confirmar a reunião para amanhã, 30/12, às 15h10.", "CONTATO: 15:10 podemos", True),
+    ("Qual o melhor período para a nossa reunião?", "", False),
     ("Segue o link para assinatura: https://secure.exemplo.com/abc", "NÓS: https://secure.exemplo.com/abc", True),
     ("Chave PIX para pagamento: fin@exemplo.com", "NÓS: chave pix fin@exemplo.com", True),
     ("Veja aqui: https://site.exemplo.com", "", True),
