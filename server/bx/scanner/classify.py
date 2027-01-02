@@ -32,7 +32,7 @@ _AUTO = [
     r"(em|de) recesso", r"recesso forense", r"estou de ferias", r"vou encerrar nossa conversa", r"aqui e a nossa recep",
     r"somente enviar audio", r"deixe (seu recado|sua mensagem)", r"bacana receber seu contato", r"prazer (em )?receber seu contato",
     r"aguarde (alguns|um pou)", r"para adiantarmos", r"para direcionar", r"explicando sua situa", r"retornaremos",
-    r"fora do (horario|expediente)", r"mensagem automatica",
+    r"fora do (horario|expediente)", r"mensagem automatica", r"^\W*conectad[oa] com sucesso\W*$",
 ]
 _AUTO_RE = re.compile("|".join(f"(?:{p})" for p in _AUTO))
 _MENU = re.compile(r"(?:^|\s)\[?\s?\d\s?\]?\s?[-–).]")

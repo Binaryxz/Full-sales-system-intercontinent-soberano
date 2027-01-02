@@ -115,7 +115,30 @@ _AGENDA = re.compile(r"\b(reuniao|agend\w+|horario|disponib\w+|disponivel|conver
 _CONFIRMA = re.compile(r"\b(pagamento|pix|transferencia|baixa|contrato|deposito|payment|contract)\b[^.!?]{0,50}\b(confirmad|recebid|identificad|"
                        r"aprovad|liberad|compensad|confirmed|received|approved)|\bconfirmado aqui\b|\b(reuniao|call|meeting)\b[^.!?]{0,30}\b(confirmad|"
                        r"agendad|marcad|confirmed|booked|scheduled)|\b(liberar|liberacao)\b[^.!?]{0,40}\b(servico|acesso|conta)\b")
+_MARCA = re.compile(r"\b(confirm(ando|ado|ada|o|amos)|marcad[oa]|agendad[oa]|combinad[oa]|fechad[oa]|te espero|nos vemos|ate (amanha|la)|"
+                    r"confirmed|booked|see you)\b")
+_DATA = re.compile(r"\b\d{1,2}/\d{1,2}\b")
+_URL = re.compile(r"(?:https?://|www\.)[^\s)>\]]+", re.I)
+_PAGAR = re.compile(r"\bchave pix\b|\bpix (para|e|eh|:)|\bpara (pagamento|assinatura)\b|\bdados bancarios\b|\bagencia\b.{0,20}\bconta\b|"
+                    r"\b(iban|bank details|for signature)\b")
 _VALOR = re.compile(r"(?:r\$|€|us\$|\$)\s*([\d.,]+)")
+
+
+AGENDA = "marca ou oferece dia ou hora de reunião, e isso quem confirma é o time"
+
+
+def resposta_agenda(ultima: str) -> str:
+    """Quando a IA insiste em marcar: a resposta segura, igual para todos, e o time confirma o horário."""
+    if len(_INGLES.findall(_n(ultima))) >= 2:
+        return "Great, thank you! I'll check the calendar and get back to you here with the confirmation."
+    return "Perfeito, obrigada! Vou verificar a agenda e já te retorno por aqui com a confirmação."
+
+
+def limpar(texto: str) -> str:
+    """Negrito do WhatsApp é um asterisco só; título e aspas em volta saem."""
+    t = re.sub(r"\*\*(.+?)\*\*", r"*\1*", (texto or "").strip())
+    t = re.sub(r"^#+\s*", "", t, flags=re.M)
+    return t[1:-1].strip() if len(t) > 2 and t[0] == t[-1] == '"' else t
 
 
 def problema(texto: str, conversa: str, fontes: str) -> str | None:
@@ -123,10 +146,16 @@ def problema(texto: str, conversa: str, fontes: str) -> str | None:
     t, h = _n(texto), _n(conversa)
     if _CONFIRMA.search(t):
         return "confirma pagamento, contrato, liberação ou reunião"
+    if _PAGAR.search(t):
+        return "passa dado de pagamento ou assinatura"
+    if any(u.rstrip(".,;") not in fontes for u in _URL.findall(texto)):       # só link que está no roteiro
+        return "manda um link que não está no roteiro"
+    if _MARCA.search(t) and (_HORA.search(t) or _DIA.search(t) or _DATA.search(t)):
+        return AGENDA
     horas = {next(x for x in m.groups() if x) for m in _HORA.finditer(t)}
     horas_ok = {next(x for x in m.groups() if x) for m in _HORA.finditer(h)}
     if _AGENDA.search(t) and (horas - horas_ok or {m[1] for m in _DIA.finditer(t)} - {m[1] for m in _DIA.finditer(h)}):
-        return "oferece dia ou hora de reunião que não veio da conversa"
+        return AGENDA
     base = {re.sub(r"\D", "", v) for v in _VALOR.findall(_n(fontes) + " " + h)}
     base |= {re.sub(r"\D", "", v) for v in _VALOR.findall((fontes + conversa).lower())}
     if any(re.sub(r"\D", "", v) not in base for v in _VALOR.findall(texto.lower()) if re.sub(r"\D", "", v)):

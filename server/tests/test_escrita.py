@@ -34,6 +34,10 @@ def test_regras_sem_abertura_nem_numero_de_campanha():
     ("Tenho disponibilidade amanhã às 10h ou na quinta às 14h. Prefere agendar?", "", True),
     ("Are you available tomorrow at 10 am for a call?", "", True),
     ("Custa a partir de R$ 9 mil.", "", True),
+    ("Perfeito, Fulano. Confirmando então para amanhã, 30/12, às 15h10.", "CONTATO: 15:10 podemos", True),
+    ("Segue o link para assinatura: https://secure.exemplo.com/abc", "NÓS: https://secure.exemplo.com/abc", True),
+    ("Chave PIX para pagamento: fin@exemplo.com", "NÓS: chave pix fin@exemplo.com", True),
+    ("Veja aqui: https://site.exemplo.com", "", True),
     ("O gateway é a partir de R$ 17 mil. Qual o melhor período para a reunião?", "", False),
     ("Amanhã às 10h anotado, já te mando as opções da reunião.", "CONTATO: pode ser amanhã às 10h?", False),
     ("Qual solução você procura: banco digital, gateway ou app?", "", False),
@@ -47,3 +51,10 @@ def test_travas_fixas(texto, conversa, ruim):
                                            ("quero ver o contrato", True), ("I paid the invoice", True)])
 def test_dinheiro_e_contrato_nao_sao_da_ia(ultima, humano):
     assert e.assunto_humano(ultima) is humano
+
+
+def test_resposta_de_agenda_e_limpeza():
+    for u in ("15:10 podemos", "Can we have the call at 3 pm, please? Is it ok for you"):
+        assert e.problema(e.resposta_agenda(u), u, "") is None
+        assert e.problema(e.resposta_neutra(u), u, "") is None
+    assert e.limpar('"Prefere **banco digital** ou **app**?"') == "Prefere *banco digital* ou *app*?"

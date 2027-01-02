@@ -568,11 +568,13 @@ def _rascunhar(c: Ctx) -> tuple[str, dict]:
                     f"NESTA CAIXA: {c.p['regra']}\n" if c.p.get("regra") else "") + "Objetivo: " + (
                     "responder a última mensagem do contato" if c.p.get("alvo") == "esperando_nos" else
                     "retomar quem parou de responder, com um benefício que ainda não foi dito") + "."
-                texto = c.plat.chat(system, pedido, 400)
+                texto = escrita.limpar(c.plat.chat(system, pedido, 400))
                 motivo = escrita.problema(texto, hist, system)
                 if motivo:          # uma chance de corrigir; se insistir, não vai para a fila
-                    texto = c.plat.chat(system, f"{pedido}\n\nSua versão anterior foi recusada porque {motivo}. Escreva outra sem isso.", 400)
+                    texto = escrita.limpar(c.plat.chat(system, f"{pedido}\n\nSua versão anterior foi recusada porque {motivo}. Escreva outra sem isso.", 400))
                     motivo = escrita.problema(texto, hist, system)
+                    if motivo == escrita.AGENDA and c.p.get("alvo", "esperando_nos") == "esperando_nos" and "NAO_ENVIAR" not in texto:
+                        texto, motivo, aviso = escrita.resposta_agenda(ultima), None, "Fala de horário: confira a agenda e confirme com a pessoa."
         except (BinaryPlatErro, KeyError, ValueError) as e:
             erros += 1
             c.run.erro = str(e)[:500]
