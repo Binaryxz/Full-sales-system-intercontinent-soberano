@@ -56,6 +56,17 @@ def inicio(sc: Scope = Depends(scoped())) -> dict:
                            f"Chaves do Zoho guardadas · integração email em {me}. Use \"Verificar Zoho\" e \"Enviar teste para mim\" em Integrações."
                            + ("" if me == "on" else " Só sai e-mail aprovado e com a integração em on."),
                            f"{base}/integrations", "Testar e-mail"))
+    from datetime import timedelta as _td
+
+    from bx import backup
+    bk = backup.estado()
+    velho = not bk["feito_em"] or datetime.now(timezone.utc) - datetime.fromisoformat(bk["feito_em"]) > _td(hours=48)
+    itens.append(_item("backup", "Backup do banco", "ok" if not velho and not bk["erro"] and bk["fora_ligado"] and bk["fora_em"] and not bk["fora_erro"] else "atencao",
+                       f"A última cópia falhou: {bk['erro']}." if bk["erro"] else "Ainda não há cópia recente." if velho
+                       else "Há cópia diária só neste servidor. Ligue a cópia de fora para não perder tudo se ele cair." if not bk["fora_ligado"]
+                       else f"A cópia de fora falhou: {bk['fora_erro']}." if bk["fora_erro"]
+                       else "Cópia diária no servidor e, criptografada, na caixa do Zoho." if bk["fora_em"] else "A primeira cópia de fora está a caminho.",
+                       f"{base}/integrations", "Abrir o backup"))
     from bx.prospect import agente_plat
     brave, nav = bool(s.brave_key or tem("brave_key")), agente_plat.disponivel()
     itens.append(_item("busca", "Busca na internet (enriquecer leads)", "ok" if (brave or nav) else "atencao",

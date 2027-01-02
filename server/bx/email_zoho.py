@@ -108,6 +108,25 @@ def enviar(para: str, assunto: str, texto: str) -> dict:
     return {"enviado_em": datetime.now(timezone.utc).isoformat()}
 
 
+def guardar_na_caixa(assunto: str, texto: str, nome: str, dados: bytes) -> None:
+    """Manda um anexo para a PRÓPRIA caixa do Zoho (backup). O destino é sempre a conta conectada, nunca um parâmetro."""
+    http = _http()
+    token = _token(http)
+    conta = _conta(http, token)
+    base, h = f"https://mail.zoho.{_dc()}/api/accounts/{conta['id']}/messages", {"Authorization": f"Zoho-oauthtoken {token}"}
+    r = http.post(f"{base}/attachments", params={"uploadType": "multipart"}, headers=h, timeout=180,
+                  files={"attach": (nome, dados, "application/octet-stream")})
+    d = (r.json() or {}).get("data") if r.status_code in (200, 201) and r.content else None
+    d = d[0] if isinstance(d, list) and d else d
+    if not isinstance(d, dict) or not d.get("storeName"):
+        raise EmailErro(f"o Zoho não aceitou o anexo do backup (HTTP {r.status_code})")
+    r = http.post(base, headers=h, timeout=60, json={
+        "fromAddress": conta["email"], "toAddress": conta["email"], "subject": assunto[:250], "content": texto, "mailFormat": "plaintext",
+        "attachments": [{k: d.get(k) for k in ("storeName", "attachmentPath", "attachmentName")}]})
+    if r.status_code not in (200, 201):
+        raise EmailErro(f"o Zoho não guardou o backup (HTTP {r.status_code})")
+
+
 def enviar_teste() -> dict:
     """Teste para a própria caixa do Zoho (o dono), nunca para contato."""
     http = _http()

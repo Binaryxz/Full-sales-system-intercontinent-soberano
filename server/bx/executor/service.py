@@ -459,12 +459,9 @@ def _candidatas(c: Ctx) -> list[dict]:
     caixas = c.p.get("caixas") or {}
     c.leitura = {"fonte": "varredura"}
     if not caixas and alvo in ALVOS_VIVOS and vivo.ligado(c.db, c.ws):
-        # sem caixa fixa na tarefa (e-mail, redes): as caixas vêm da última varredura; a leitura é a de agora
-        por: dict[str, set] = {}
-        for cv in conversas_do_escopo(c.a, _snap(c.db, c.ws)):
-            if cv.get("inbox_id"):
-                por.setdefault(str(cv["account_id"]), set()).add(int(cv["inbox_id"]))
-        caixas = {k: sorted(v) for k, v in por.items()}
+        # sem caixa fixa na tarefa (e-mail, redes): pergunta ao Chatwoot quais caixas do canal existem agora
+        esc = c.a.get("escopo_scanner") or {}
+        caixas = vivo.caixas_do_canal(c.ws, esc.get("contas") or [], esc.get("canais") or [])
     if caixas and alvo in ALVOS_VIVOS and vivo.ligado(c.db, c.ws):
         out, fora, erros = [], {}, []
         for conta, ids in caixas.items():
@@ -629,6 +626,23 @@ def _ligacoes(c: Ctx) -> tuple[str, dict]:
     return "executada", {"na_fila": len(fila)}
 
 
+def _lista_json(texto: str) -> list[dict]:
+    """Pautas em qualquer formato que a IA costuma devolver: lista, objeto solto, vários objetos ou {"pautas": [...]}."""
+    dec, i, out = json.JSONDecoder(), 0, []
+    while (i := min((p for p in (texto.find("[", i), texto.find("{", i)) if p >= 0), default=-1)) >= 0:
+        try:
+            v, i = dec.raw_decode(texto, i)
+        except ValueError:
+            i += 1
+            continue
+        if isinstance(v, dict) and not v.get("tema"):
+            v = next((x for x in v.values() if isinstance(x, list)), [])
+        out += [x for x in (v if isinstance(v, list) else [v]) if isinstance(x, dict) and x.get("tema")]
+    if not out:
+        raise ValueError("a IA não devolveu pautas no formato pedido")
+    return out
+
+
 def _pautas(c: Ctx) -> tuple[str, dict]:
     marcas = c.p.get("marcas") or {}
     if c.modo != "on":
@@ -639,10 +653,13 @@ def _pautas(c: Ctx) -> tuple[str, dict]:
     criadas = 0
     for marca, n in marcas.items():
         try:
-            bruto = c.plat.chat("Você é editor de conteúdo. Responda só JSON: lista de objetos {tema, gancho, legenda, cta}. "
-                                "Nada de promessa de retorno financeiro; fatos verificáveis.\n" + (c.a.get("marcas_regras") or {}).get(marca, "") + "\n" + regras[:6000],
-                                f"Marca {marca}: gere {n} pautas para hoje.", 1500)
-            itens = json.loads(bruto[bruto.find("["): bruto.rfind("]") + 1])
+            pedido = ("Você é editor de conteúdo. Responda só JSON: lista de objetos {tema, gancho, legenda, cta}. "
+                      "Nada de promessa de retorno financeiro; fatos verificáveis.\n" + (c.a.get("marcas_regras") or {}).get(marca, "") + "\n" + regras[:6000])
+            try:
+                itens = _lista_json(c.plat.chat(pedido, f"Marca {marca}: gere {n} pautas para hoje.", 1500))
+            except ValueError:   # uma segunda chance, com o formato mostrado
+                itens = _lista_json(c.plat.chat(pedido, f'Marca {marca}: gere {n} pautas para hoje. Comece com [ e termine com ], assim: '
+                                                '[{"tema": "...", "gancho": "...", "legenda": "...", "cta": "..."}]', 1500))
         except (BinaryPlatErro, ValueError) as e:
             c.run.erro = str(e)[:500]
             continue
@@ -681,14 +698,24 @@ def _relatorio(c: Ctx) -> tuple[str, dict]:
     hoje = c.agora - timedelta(hours=24)
     runs = dict(c.db.execute(select(TaskRun.status, func.count()).where(TaskRun.workspace_id == c.ws.id, TaskRun.atuacao == c.a["id"],
                                                                          TaskRun.started_at >= hoje).group_by(TaskRun.status)).all())
-    base = {"fora_da_meta": fora, "execucoes_24h": runs}
-    if c.modo != "on" or c.plat is None:
-        return "executada", base | {"texto": ("Tudo dentro da meta." if not fora else "Fora da meta: " + "; ".join(fora))}
+    # Os números são escritos aqui, nunca pela IA: sem medição ela repetia a meta como se fosse o resultado.
+    def linha(x):
+        return f"{x['metrica']} {x['valor']:g} (meta {'≥' if x['direcao'] == 'min' else '≤'} {x['alvo']:g})"
+    bateu = [linha(x) for x in pl if x["status"] == "ok"]
+    sem = [x["metrica"] for x in pl if x["status"] == "sem_dado"]
+    partes = ["Na meta: " + "; ".join(bateu) + "."] if bateu else []
+    partes += ["Fora da meta: " + "; ".join(fora) + "."] if fora else []
+    partes += ["Sem medição: " + ", ".join(sem) + "."] if sem else []
+    base = {"fora_da_meta": fora, "sem_medicao": sem, "execucoes_24h": runs, "texto": "\n".join(partes) or "Nenhuma meta ativa."}
+    if c.modo != "on" or c.plat is None or not (bateu or fora):
+        return "executada", base   # sem nada medido não há o que analisar
     try:
-        base["texto"] = c.plat.chat("Analista de operação comercial. 5 linhas: o que bateu, o que não bateu, uma ação para amanhã.",
-                                    json.dumps({"atuacao": c.a["nome"], "placar": pl, "execucoes": runs}, ensure_ascii=False), 500)
+        acao = c.plat.chat("Analista de operação comercial. Com base só no placar abaixo, escreva UMA frase com a ação mais útil para amanhã. "
+                           "Não escreva números nem diga o que bateu ou não.", "\n".join(partes), 120).strip().split("\n")[0]
+        if acao and not re.search(r"\d", acao):
+            base["texto"] += f"\nPara amanhã: {acao[:300]}"
     except BinaryPlatErro as e:
-        base["texto"], c.run.erro = "Fora da meta: " + "; ".join(fora), str(e)[:300]
+        c.run.erro = str(e)[:300]
     return "executada", base
 
 

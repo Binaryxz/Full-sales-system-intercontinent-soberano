@@ -71,6 +71,7 @@ EXTRAS = [
     (("SMTP_USER", "SMTP_USERNAME"), "smtp_user", "E-mail · usuário SMTP (o endereço inteiro)", False),
     (("SMTP_PASSWORD", "SMTP_PASS"), "smtp_password", "E-mail · senha de app do Zoho", True),
     (("EMAIL_FROM", "SMTP_FROM"), "email_from", "E-mail · remetente", False),
+    (("BACKUP_CODIGO",), "backup_codigo", "Backup · código da cópia criptografada (gerado pelo sistema)", True),
 ]
 SEM_REGRA_DE_TAMANHO = {"smtp_password"}   # senha de app do Zoho tem 12 caracteres, sem número obrigatório
 for _envs, _nome, _rot, _seg in EXTRAS:

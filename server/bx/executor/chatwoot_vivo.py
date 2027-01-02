@@ -110,8 +110,28 @@ def ler(db, ws, conta: int, caixas: list[int], alvo: str = "esperando_nos", dias
     return {"conversas": out, "fora": fora, "erro": None}
 
 
+def caixas_do_canal(ws, contas: list[int], canais: list[str], http: httpx.Client | None = None) -> dict[str, list[int]]:
+    """Caixas que existem agora no Chatwoot para estes canais (ex.: Email). Não depende da última varredura."""
+    http = http or _http()
+    if http is None:
+        return {}
+    out: dict[str, list[int]] = {}
+    for conta in sorted(set(contas) & _contas(ws)):
+        ids = [int(i["id"]) for i in _get(http, f"/api/v1/accounts/{conta}/inboxes").get("payload") or []
+               if str(i.get("channel_type") or "").split("::")[-1] in canais]
+        if ids:
+            out[str(conta)] = sorted(ids)
+    return out
+
+
+_MAQUINA = re.compile(r"no-?_?reply|nao-?_?responda|do-?not-?reply|mailer-daemon|postmaster|newsletter|notifica|notification|"
+                      r"^(news|alerts?|marketing|bounce|support|billing|info-?auto)[@+._-]", re.I)
+
+
 def _zap(c: dict) -> bool:
-    return "whatsapp" in str((c.get("meta") or {}).get("channel") or "").lower()
+    """Canal da Meta com janela de 24 h (WhatsApp, Instagram e Messenger)."""
+    canal = str((c.get("meta") or {}).get("channel") or "").lower()
+    return any(x in canal for x in ("whatsapp", "instagram", "facebook"))
 
 
 def _vez_certa(c: dict, alvo: str) -> bool:
@@ -133,6 +153,8 @@ def _avaliar(db, ws, conta, caixa, c, msgs, alvo, nomes, agora):
     if BLOQUEIO & set(c.get("labels") or []) or _nome_bloqueado(pessoa.get("name") or "", nomes) or (
             tel and suppressed_hashes(db, ws.id, {key_hash(tel)})):
         return "bloqueado"
+    if "email" in str((c.get("meta") or {}).get("channel") or "").lower() and _MAQUINA.search(pessoa.get("email") or ""):
+        return "robo"
     if msgs is None:
         return "fora_da_janela" if alvo == "esperando_nos" else None
     ms = _publicas(msgs)

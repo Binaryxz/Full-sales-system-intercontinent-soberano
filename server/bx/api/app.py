@@ -97,6 +97,13 @@ def create_app() -> FastAPI:
     app.include_router(receita_router)
     from bx.api.importar_tudo import router as importar_tudo_router
     app.include_router(importar_tudo_router)
+    from bx.api.backup import router as backup_router
+    app.include_router(backup_router)
+    if s.env not in ("test", "dev"):
+        @app.on_event("startup")
+        def _backup() -> None:
+            from bx.backup import iniciar_rotina
+            iniciar_rotina()
     if s.screening_auto and s.env not in ("test", "dev"):
         @app.on_event("startup")
         def _screening() -> None:
@@ -121,7 +128,7 @@ def create_app() -> FastAPI:
             from bx.db.session import factory
             from bx.executor.heartbeat import start_background as hb
             hb(factory, s.executor_tick_s)
-    if s.radar_scheduler:
+    if s.radar_scheduler and s.env not in ("test", "dev"):
         @app.on_event("startup")
         def _radar_scheduler() -> None:
             from bx.db.session import factory

@@ -175,7 +175,7 @@ export default function Integrations() {
   const write = can("fronts.write") && !w?.is_demo;
   return (
     <Page k="integrations" title={t("integrations")} art="wave">
-      {useSession().me.superadmin && <Cofre />}
+      {useSession().me.superadmin && <><Backup /><Cofre /></>}
       {can("scanner.read") && <Screening slug={slug} pode={can("scanner.write") && !w?.is_demo} />}
       <BinaryPlat slug={slug} />
       <Async q={q} isEmpty={(d) => !d.items.length}>
@@ -234,5 +234,75 @@ function EmailZoho() {
       <button className="btn ghost sm" disabled={busy} onClick={() => chamar("teste")}>Enviar teste para a caixa do Zoho</button>
       {msg && <span className="small" role="status">{msg}</span>}
     </div>
+  );
+}
+
+type Bk = { copias: { nome: string; bytes: number }[]; feito_em: string | null; erro: string | null; fora_ligado: boolean; fora_em: string | null;
+  fora_erro: string | null; zoho: boolean; rodando: boolean; codigo?: string };
+
+function Backup() {
+  const q = useApi<Bk>("/backup");
+  const [codigo, setCodigo] = useState<string | null>(null);
+  const [err, setErr] = useState<ApiError | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [arqs, setArqs] = useState<File[]>([]);
+  const [cod, setCod] = useState("");
+  const [conf, setConf] = useState("");
+  const d = q.data;
+  if (!d) return q.error && (q.error as ApiError).status !== 403 ? <ErrorBox e={q.error as ApiError} /> : null;
+  async function acao(rota: string, msg: string) {
+    setErr(null); setOk(null); setBusy(true);
+    try {
+      const r = await api<Bk>(rota, { method: "POST" });
+      if (r.codigo) setCodigo(r.codigo);
+      setOk(msg); setTimeout(q.reload, 8000);
+    } catch (e) { setErr(e as ApiError); } finally { setBusy(false); }
+  }
+  async function restaurar() {
+    setErr(null); setOk(null); setBusy(true);
+    try {
+      await upload("/backup/restaurar", { arquivos: arqs, codigo: cod, confirmo: conf });
+      setOk("Banco restaurado, com os envios desligados. Entre de novo para continuar.");
+      setArqs([]); setCod(""); setConf("");
+    } catch (e) { setErr(e as ApiError); } finally { setBusy(false); }
+  }
+  const quando = (x: string | null) => (x ? new Date(x).toLocaleString() : "nunca");
+  return (
+    <section className="card" style={{ marginBottom: 24 }}>
+      <h3>Backup do banco</h3>
+      <p className="muted">Uma cópia por dia, guardando as últimas 7 neste servidor. A cópia de fora vai criptografada para a sua caixa do Zoho e é a que
+        salva o histórico se o servidor for perdido. As chaves do cofre não entram na cópia.</p>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap", margin: "8px 0" }}>
+        <span>No servidor: {quando(d.feito_em)}</span> {d.erro ? <Badge v="falhou" kind="warn" /> : <Badge v={`${d.copias.length} cópias`} kind={d.copias.length ? "on" : "off"} />}
+        <span>Fora do servidor: {d.fora_ligado ? quando(d.fora_em) : "desligada"}</span>
+        {d.fora_ligado && <Badge v={d.fora_erro ? "falhou" : d.fora_em ? "ok" : "a caminho"} kind={d.fora_erro ? "warn" : d.fora_em ? "on" : "off"} />}
+      </div>
+      {(d.erro || d.fora_erro) && <div className="notice small">{d.erro || d.fora_erro}</div>}
+      {codigo && <div className="notice" role="alert">
+        <strong>Guarde este código fora do sistema. Ele só aparece agora.</strong> Sem ele não dá para abrir a cópia.
+        <p className="mono" style={{ userSelect: "all", margin: "8px 0" }}>{codigo}</p>
+        <button className="btn sm" onClick={() => setCodigo(null)}>Já guardei</button>
+      </div>}
+      {ok && <div className="notice ok" role="status">{ok}</div>}
+      {err && <ErrorBox e={err} />}
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        {!d.fora_ligado && <button className="btn" disabled={busy || !d.zoho} onClick={() => acao("/backup/ligar-fora", "Cópia de fora ligada. A primeira está sendo enviada para a sua caixa do Zoho.")}>Ligar cópia fora do servidor</button>}
+        <button className="btn ghost" disabled={busy || d.rodando} onClick={() => acao("/backup", "Fazendo a cópia agora.")}>Fazer cópia agora</button>
+        {d.fora_ligado && !!d.copias.length && <a className="btn ghost" href="/api/backup/baixar">Baixar a última</a>}
+        {!d.fora_ligado && !d.zoho && <span className="small muted">Faltam as chaves do Zoho no cofre.</span>}
+      </div>
+      <details style={{ marginTop: 12 }}>
+        <summary>Restaurar uma cópia</summary>
+        <p className="small muted">Troca todo o banco atual pelo da cópia. Antes, o sistema guarda uma cópia do banco de agora. Depois, os envios ficam desligados
+          e o que estava aprovado expira, para nada sair duas vezes.</p>
+        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <input type="file" multiple accept=".bxb" aria-label="Arquivos da cópia" onChange={(e) => setArqs([...(e.target.files ?? [])])} />
+          <input type="password" autoComplete="off" placeholder="código do backup" aria-label="Código do backup" value={cod} onChange={(e) => setCod(e.target.value)} />
+          <input type="text" placeholder="escreva RESTAURAR" aria-label="Confirmação" value={conf} onChange={(e) => setConf(e.target.value)} />
+          <button className="btn" disabled={busy || !arqs.length || !cod || conf.trim().toUpperCase() !== "RESTAURAR"} onClick={restaurar}>{busy ? "Restaurando…" : "Restaurar"}</button>
+        </div>
+      </details>
+    </section>
   );
 }

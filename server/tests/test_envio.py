@@ -30,6 +30,8 @@ class Chat:
 
     def __call__(self, req):
         p = req.url.path
+        if req.method == "GET" and p.endswith("/inboxes"):
+            return httpx.Response(200, json={"payload": [{"id": 58, "channel_type": "Channel::Instagram"}, {"id": 111, "channel_type": "Channel::Whatsapp"}]})
         if req.method == "GET" and p.endswith("/conversations"):
             cx, pg = int(req.url.params["inbox_id"]), int(req.url.params["page"])
             return httpx.Response(200, json={"data": {"payload": [self._json(c) for c in self.convs.values() if c["inbox"] == cx] if pg == 1 else []}})
@@ -272,17 +274,11 @@ def test_classificador_robo_x_gente():
 
 def test_tarefa_sem_caixa_fixa_le_ao_vivo(mundo):
     m = mundo
-    from bx.db.models import ScanSnapshot
     from bx.executor.atuacoes import POR_ID
     a = POR_ID["social_selling"]
     m.chat.conv(1, 58, [(0, "Quanto custa?", 1, "")])
-    antes = m.S.conversas_do_escopo
-    m.S.conversas_do_escopo = lambda *_: [{"account_id": 2, "inbox_id": 58, "id": 1, "sem_resposta_nossa": True}]
-    try:
-        r = _rodar(m, Plat(), "pendentes", a["id"])
-    finally:
-        m.S.conversas_do_escopo = antes
-    assert r.resultado["leitura"]["fonte"] == "chatwoot ao vivo" and r.resultado["rascunhos"] == 1 and ScanSnapshot
+    r = _rodar(m, Plat(), "pendentes", a["id"])   # nenhuma varredura guardada: a caixa vem do próprio Chatwoot
+    assert r.resultado["leitura"]["fonte"] == "chatwoot ao vivo" and r.resultado["rascunhos"] == 1
     x = m.db.scalar(select(m.Acao).where(m.Acao.workspace_id == m.ws.id, m.Acao.tipo == "mensagem"))
     assert x.conteudo["ultima_msg_id"] == 100
 

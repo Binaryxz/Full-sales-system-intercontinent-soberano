@@ -45,7 +45,8 @@ class Settings(BaseSettings):
     executor_heartbeat: bool = False
     executor_tick_s: int = 60
     # Agendador do radar dentro da API (uma instância por vez, por advisory lock no Postgres).
-    radar_scheduler: bool = False
+    # Ligado por padrão no servidor; em dias úteis só coleta à noite, para não disputar a IA com o atendimento.
+    radar_scheduler: bool = True
     radar_tick_seconds: int = 60
     # Instagram via Graph API (Business Discovery): conta Instagram Business da Binary + token Meta.
     radar_ig_user_id: str | None = None

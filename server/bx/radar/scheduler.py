@@ -9,6 +9,7 @@ import logging
 import threading
 import time
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select, text
 
@@ -57,10 +58,19 @@ def run_cycle(db, fetcher=None, limit: int = 80, sleep=None) -> dict | None:
     return stats
 
 
+def pode_agora(agora: datetime | None = None) -> bool:
+    """Dia útil das 8h às 20h (Brasília) é do atendimento: o resumo do radar usa a mesma IA e faria fila na frente."""
+    l = (agora or datetime.now(timezone.utc)).astimezone(ZoneInfo("America/Sao_Paulo"))
+    return l.weekday() >= 5 or not 8 <= l.hour < 20
+
+
 def start_background(factory, tick: int) -> threading.Thread:
     def loop():
         while True:
             try:
+                if not pode_agora():
+                    time.sleep(tick)
+                    continue
                 with factory()() as db:
                     st = run_cycle(db)
                     if st and st["sources"]:
